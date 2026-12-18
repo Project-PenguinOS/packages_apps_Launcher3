@@ -328,6 +328,14 @@ public class TopTaskTracker extends ISplitScreenListener.Stub implements TaskSta
      */
     @NonNull
     @UiThread
+    private <T extends TaskInfo> Stream<T> floatingLast(Stream<T> tasks) {
+        if (!PenguinFloatTargets.isEnabled(mContext)) {
+            return tasks;
+        }
+        return tasks.sorted(java.util.Comparator.comparing(
+                t -> t.getWindowingMode() == WINDOWING_MODE_FREEFORM));
+    }
+
     public CachedTaskInfo getCachedTopTask(boolean filterOnlyVisibleRecents, int displayId) {
         if (enableShellTopTaskTracking()) {
             // TODO(346588978): Currently ignore filterOnlyVisibleRecents, but perhaps make this an
@@ -350,9 +358,9 @@ public class TopTaskTracker extends ISplitScreenListener.Stub implements TaskSta
                     tasks = new TaskInfo[0];
                 }
 
-                return new CachedTaskInfo(Arrays.stream(tasks).filter(
+                return new CachedTaskInfo(floatingLast(Arrays.stream(tasks).filter(
                         info -> ExternalDisplaysKt.getSafeDisplayId(info)
-                                == displayId).toList(), mContext, displayId, activeDeskId);
+                                == displayId)).toList(), mContext, displayId, activeDeskId);
             }
 
             if (mOrderedTaskList.isEmpty()) {
@@ -365,8 +373,8 @@ public class TopTaskTracker extends ISplitScreenListener.Stub implements TaskSta
             Stream<TaskInfo> taskStream = mOrderedTaskList.stream()
                     // Strip the pinned task and recents task.
                     .filter(t -> t.taskId != mPinnedTaskId && !isRecentsTask(t));
-            taskStream = taskStream.filter(
-                    info -> ExternalDisplaysKt.getSafeDisplayId(info) == displayId);
+            taskStream = floatingLast(taskStream.filter(
+                    info -> ExternalDisplaysKt.getSafeDisplayId(info) == displayId));
             taskStream = taskStream.takeWhile(
                     taskInfo -> !DesksUtils.isDesktopWallpaperTask(taskInfo));
             taskStream = taskStream.filter(taskInfo -> !BubbleHelper.isBubbleTask(taskInfo));

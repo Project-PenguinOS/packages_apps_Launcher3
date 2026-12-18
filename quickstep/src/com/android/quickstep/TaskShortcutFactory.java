@@ -283,12 +283,16 @@ public interface TaskShortcutFactory {
         private ActivityOptions makeLaunchOptions(RecentsViewContainer container) {
             ActivityOptions activityOptions = ActivityOptions.makeBasic();
             activityOptions.setLaunchWindowingMode(WINDOWING_MODE_FREEFORM);
-            // Arbitrary bounds only because freeform is in dev mode right now
             final View decorView = container.getWindow().getDecorView();
             final WindowInsets insets = decorView.getRootWindowInsets();
-            final Rect r = new Rect(0, 0, decorView.getWidth() / 2, decorView.getHeight() / 2);
-            r.offsetTo(insets.getSystemWindowInsetLeft() + 50,
-                    insets.getSystemWindowInsetTop() + 50);
+            final int margin = Math.round(10 * decorView.getResources()
+                    .getDisplayMetrics().density);
+            final int width = Math.round((decorView.getWidth() - 3 * margin) / 2f);
+            final int height = Math.round(width * (float) decorView.getHeight()
+                    / decorView.getWidth());
+            final Rect r = new Rect(0, 0, width, height);
+            r.offsetTo(decorView.getWidth() - margin - width,
+                    insets.getSystemWindowInsetTop() + margin);
             activityOptions.setLaunchBounds(r);
             return activityOptions;
         }
@@ -458,6 +462,13 @@ public interface TaskShortcutFactory {
             final Task task  = taskContainer.getTask();
             if (!task.isDockable) {
                 return null;
+            }
+            if (Settings.Global.getInt(container.asContext().getContentResolver(),
+                    "penguin_floating_windows", 0) != 0) {
+                return Collections.singletonList(new FreeformSystemShortcut(
+                        R.drawable.picture_in_picture_mobile_24px,
+                        R.string.recent_task_option_freeform, container, taskContainer,
+                        LAUNCHER_SYSTEM_SHORTCUT_FREE_FORM_TAP));
             }
 
             return Collections.singletonList(new FloatingTaskShortcut(container, taskContainer));

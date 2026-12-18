@@ -383,6 +383,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
                     if (mPassedWindowMoveSlop) {
                         // Move
                         mInteractionHandler.updateDisplacement(displacement - mStartDisplacement);
+                        mInteractionHandler.onFingerMoved(ev.getX(), ev.getY());
                     }
 
                     if (mDeviceState.isFullyGesturalNavMode()

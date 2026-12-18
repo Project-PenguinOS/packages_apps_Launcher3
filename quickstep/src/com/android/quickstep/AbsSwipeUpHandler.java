@@ -376,6 +376,9 @@ public abstract class AbsSwipeUpHandler<
     private boolean mWasLauncherAlreadyVisible;
 
     private boolean mGestureStarted;
+    private PenguinFloatTargets mFloatTargets;
+    private int mFloatDrop = PenguinFloatTargets.NONE;
+    private Rect mFloatRect;
     private boolean mLogDirectionUpOrLeft = true;
     private boolean mIsLikelyToStartNewTask;
 
@@ -1349,7 +1352,40 @@ public abstract class AbsSwipeUpHandler<
      * Called as a result on ACTION_CANCEL to return the UI to the start state.
      */
     @UiThread
+    public void onFingerMoved(float x, float y) {
+        if (!mGestureStarted || mContainer == null || mFloatDrop != PenguinFloatTargets.NONE) {
+            return;
+        }
+        if (mFloatTargets == null) {
+            if (!PenguinFloatTargets.isEnabled(mContext)
+                    || mGestureState.getRunningTask() == null
+                    || mGestureState.getRunningTask().isHomeTask()) {
+                return;
+            }
+            final View dragLayer = mContainer.getDragLayer();
+            if (y > dragLayer.getHeight() * 0.62f) {
+                return;
+            }
+            final WindowInsets insets = dragLayer.getRootWindowInsets();
+            mFloatTargets = new PenguinFloatTargets(mContainer.getDragLayer(),
+                    insets != null ? insets.getSystemWindowInsetTop() : 0);
+            mFloatTargets.show();
+        } else if (y > mContainer.getDragLayer().getHeight() * 0.75f) {
+            hideFloatTargets();
+            return;
+        }
+        mFloatTargets.update(x, y);
+    }
+
+    private void hideFloatTargets() {
+        if (mFloatTargets != null) {
+            mFloatTargets.hide();
+            mFloatTargets = null;
+        }
+    }
+
     public void onGestureCancelled() {
+        hideFloatTargets();
         updateDisplacement(0);
         mStateCallback.setStateOnUiThread(STATE_GESTURE_COMPLETED);
         handleNormalGestureEnd(
@@ -1368,6 +1404,37 @@ public abstract class AbsSwipeUpHandler<
     @UiThread
     public void onGestureEnded(
             float endVelocityPxPerMs, PointF velocityPxPerMs, boolean horizontalTouchSlopPassed) {
+        if (mFloatTargets != null) {
+            mFloatDrop = Math.abs(endVelocityPxPerMs) > mContext.getResources()
+                    .getDimension(R.dimen.quickstep_fling_threshold_speed)
+                    ? PenguinFloatTargets.NONE : mFloatTargets.getTarget();
+            hideFloatTargets();
+            if (mFloatDrop == PenguinFloatTargets.FLOAT && mContainer != null) {
+                final View dragLayer = mContainer.getDragLayer();
+                final WindowInsets insets = dragLayer.getRootWindowInsets();
+                mFloatRect = PenguinFloatTargets.slotBounds(mContext, dragLayer.getWidth(),
+                        dragLayer.getHeight(),
+                        insets != null ? insets.getSystemWindowInsetTop() : 0,
+                        mGestureState.getTopRunningTaskId());
+                final int taskId = mGestureState.getTopRunningTaskId();
+                final Rect bounds = new Rect(mFloatRect);
+                final ThumbnailData shot = mRecentsAnimationController != null
+                        ? mRecentsAnimationController.screenshotTask(taskId) : null;
+                final View[] standIn = new View[1];
+                if (shot != null && shot.getThumbnail() != null) {
+                    final float radius = 18 * mContext.getResources().getDisplayMetrics().density;
+                    mGestureState.runOnceAtState(STATE_END_TARGET_ANIMATION_FINISHED,
+                            () -> standIn[0] = PenguinFloatTargets.showStandIn(
+                                    (ViewGroup) dragLayer, shot.getThumbnail(), bounds, radius));
+                }
+                mGestureState.runOnceAtState(GestureState.STATE_RECENTS_ANIMATION_FINISHED,
+                        () -> PenguinFloatTargets.launch(taskId, bounds, () -> {
+                            if (standIn[0] != null && standIn[0].getParent() != null) {
+                                ((ViewGroup) standIn[0].getParent()).removeView(standIn[0]);
+                            }
+                        }));
+            }
+        }
         float flingThreshold = mContext.getResources()
                 .getDimension(R.dimen.quickstep_fling_threshold_speed);
         boolean isFling = mGestureStarted && !mIsMotionPaused
@@ -1643,6 +1710,10 @@ public abstract class AbsSwipeUpHandler<
             case RECENTS:
                 mStateCallback.setState(STATE_SCALED_CONTROLLER_RECENTS | STATE_CAPTURE_SCREENSHOT
                         | STATE_SCREENSHOT_VIEW_SHOWN);
+                if (mFloatDrop == PenguinFloatTargets.SPLIT && mRecentsView != null) {
+                    mGestureState.runOnceAtState(STATE_END_TARGET_ANIMATION_FINISHED,
+                            this::startFloatSplit);
+                }
                 break;
             case NEW_TASK:
                 mStateCallback.setState(STATE_START_NEW_TASK | STATE_CAPTURE_SCREENSHOT);
@@ -1887,8 +1958,12 @@ public abstract class AbsSwipeUpHandler<
             boolean horizontalTouchSlopPassed) {
         long duration = MAX_SWIPE_DURATION;
         float currentShift = getCurrentShiftValue();
-        final GestureEndTarget endTarget = calculateEndTarget(
-                velocityPxPerMs, endVelocityPxPerMs, isFling, isCancel, horizontalTouchSlopPassed);
+        final GestureEndTarget endTarget = isCancel ? calculateEndTarget(
+                velocityPxPerMs, endVelocityPxPerMs, isFling, isCancel, horizontalTouchSlopPassed)
+                : mFloatDrop == PenguinFloatTargets.FLOAT ? HOME
+                : mFloatDrop == PenguinFloatTargets.SPLIT ? RECENTS
+                : calculateEndTarget(velocityPxPerMs, endVelocityPxPerMs, isFling, isCancel,
+                        horizontalTouchSlopPassed);
         // Set the state, but don't notify until the animation completes
         mGestureState.setEndTarget(endTarget, false /* isAtomic */);
         mAnimationFactory.setEndTarget(endTarget);
@@ -2189,14 +2264,14 @@ public abstract class AbsSwipeUpHandler<
                     runningTaskTarget != null
                             && runningTaskTarget.taskInfo.getWindowingMode()
                             == WINDOWING_MODE_FREEFORM;
-            boolean appCanEnterPip = !mDeviceState.isPipActive()
+            boolean appCanEnterPip = mFloatRect == null && !mDeviceState.isPipActive()
                     && hasValidLeash
                     && runningTaskTarget.allowEnterPip
                     && runningTaskTarget.taskInfo.pictureInPictureParams != null
                     && runningTaskTarget.taskInfo.pictureInPictureParams.isAutoEnterEnabled()
                     && !swipeUpInDesktopWindowing;
 
-            HomeAnimationFactory homeAnimFactory = createHomeAnimationFactory(
+            HomeAnimationFactory homeAnimFactory = maybeFloatHome(createHomeAnimationFactory(
                     cookies,
                     duration,
                     isTranslucent,
@@ -2204,7 +2279,7 @@ public abstract class AbsSwipeUpHandler<
                     runningTaskTarget,
                     mRecentsView == null
                             || mRecentsView.getCurrentPage() == mRecentsView.getRunningTaskIndex()
-                            ? null : mRecentsView.getCurrentPageTaskView());
+                            ? null : mRecentsView.getCurrentPageTaskView()));
             SwipePipToHomeAnimator swipePipToHomeAnimator = !mIsSwipeForSplit && appCanEnterPip
                     ? createWindowAnimationToPip(homeAnimFactory, runningTaskTarget, null, start)
                     : null;
@@ -2729,7 +2804,67 @@ public abstract class AbsSwipeUpHandler<
         reset();
     }
 
+    private void startFloatSplit() {
+        if (mRecentsView == null) {
+            return;
+        }
+        final TaskView splitTaskView = mRecentsView.getRunningTaskView() != null
+                ? mRecentsView.getRunningTaskView() : mRecentsView.getCurrentPageTaskView();
+        if (splitTaskView != null && splitTaskView.getFirstTaskContainer() != null) {
+            mRecentsView.postDelayed(() -> mRecentsView.initiateSplitSelect(
+                    splitTaskView.getFirstTaskContainer(),
+                    com.android.wm.shell.shared.split.SplitScreenConstants
+                            .SPLIT_POSITION_TOP_OR_LEFT,
+                    com.android.launcher3.logging.StatsLogManager.LauncherEvent
+                            .LAUNCHER_OVERVIEW_ACTIONS_SPLIT), 250);
+        }
+    }
+
+    protected boolean isFloatDrop() {
+        return mFloatRect != null;
+    }
+
+    private HomeAnimationFactory maybeFloatHome(HomeAnimationFactory base) {
+        if (mFloatRect == null) {
+            return base;
+        }
+        final RectF target = new RectF(mFloatRect);
+        final float radius = 18 * mContext.getResources().getDisplayMetrics().density;
+        return new HomeAnimationFactory() {
+            @Override
+            public @NonNull RectF getWindowTargetRect() {
+                return target;
+            }
+
+            @Override
+            public float getEndRadius(RectF cropRectF) {
+                return radius;
+            }
+
+            @Override
+            public @NonNull AnimatorPlaybackController createActivityAnimationToHome() {
+                return base.createActivityAnimationToHome();
+            }
+
+            @Override
+            public void playAtomicAnimation(float velocity) {
+                base.playAtomicAnimation(velocity);
+            }
+
+            @Override
+            protected float getWindowAlpha(float progress) {
+                return 1f;
+            }
+
+            @Override
+            protected float getWindowCornerRadius(float progress) {
+                return radius;
+            }
+        };
+    }
+
     private void reset() {
+        hideFloatTargets();
         mStateCallback.setStateOnUiThread(STATE_HANDLER_INVALIDATED);
         if (mContainer != null) {
             mContainer.removeEventCallback(EVENT_DESTROYED, mLauncherOnDestroyCallback);

@@ -132,7 +132,7 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
 
         // With the app's icon on home, fly the window into it as OxygenOS does rather than handing
         // off to the shell, whose animation just shrinks the window away in the middle.
-        if (!canUseWorkspaceView || appCanEnterPip || mIsSwipeForSplit) {
+        if (!canUseWorkspaceView || appCanEnterPip || mIsSwipeForSplit || isFloatDrop()) {
             return new LauncherHomeAnimationFactory() {
 
                 @Nullable

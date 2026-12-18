@@ -272,6 +272,11 @@ constructor(
         }
     }
 
+    fun setFloatingTasksHidden(hidden: Boolean) =
+        executeWithErrorLog({ "Failed call setFloatingTasksHidden" }) {
+            recentTasks?.setFloatingTasksHidden(hidden)
+        }
+
     fun onBackEvent(backEvent: KeyEvent?, displayId: Int) =
         executeWithErrorLog({ "Failed call onBackPressed" }) {
             systemUiProxy?.onBackEvent(backEvent, displayId)
