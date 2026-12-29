@@ -178,6 +178,8 @@ import com.android.launcher3.taskbar.bubbles.BubbleActivityStarter;
 import com.android.launcher3.taskbar.bubbles.BubbleBarController;
 import com.android.launcher3.testing.TestLogging;
 import com.android.launcher3.testing.shared.TestProtocol;
+import com.android.launcher3.today.TodayOverlay;
+import com.android.launcher3.today.TodayPrefs;
 import com.android.launcher3.uioverrides.states.QuickstepAtomicAnimationFactory;
 import com.android.launcher3.uioverrides.touchcontrollers.NavBarToHomeTouchController;
 import com.android.launcher3.uioverrides.touchcontrollers.NoButtonNavbarToOverviewTouchController;
@@ -375,7 +377,7 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
 
     @Override
     protected LauncherOverlayManager getDefaultOverlay() {
-        return new OverlayCallbackImpl(this);
+        return TodayPrefs.isOn(this) ? new TodayOverlay(this) : new OverlayCallbackImpl(this);
     }
 
     @Override

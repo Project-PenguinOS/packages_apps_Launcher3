@@ -2663,11 +2663,11 @@ public class Launcher extends StatefulActivity<LauncherState>
         }
     }
 
-    protected void addBackAnimationCallback(BackPressHandler callback) {
+    public void addBackAnimationCallback(BackPressHandler callback) {
         mBackPressedHandlers.add(callback);
     }
 
-    protected void removeBackAnimationCallback(BackPressHandler callback) {
+    public void removeBackAnimationCallback(BackPressHandler callback) {
         mBackPressedHandlers.remove(callback);
     }
 

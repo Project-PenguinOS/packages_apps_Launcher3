@@ -27,6 +27,7 @@ import android.view.View;
 import com.android.launcher3.DeviceProfile;
 import com.android.launcher3.DeviceProfile.OnDeviceProfileChangeListener;
 import com.android.launcher3.Launcher;
+import com.android.launcher3.today.TodayPrefs;
 import com.android.systemui.plugins.shared.LauncherOverlayManager;
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlayTouchProxy;
 
@@ -157,6 +158,8 @@ public class OverlayCallbackImpl
     public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
         if (KEY_ENABLE_MINUS_ONE.equals(key)) {
             mClient.setClientOptions(getClientOptions(prefs));
+        } else if (TodayPrefs.KEY.equals(key)) {
+            mLauncher.getDragLayer().post(mLauncher::recreateOverlay);
         }
     }
 

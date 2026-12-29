@@ -127,6 +127,13 @@
             android:defaultValue="true"
             launcher:iconSpaceReserved="false" />
 
+        <SwitchPreferenceCompat
+            android:key="pref_today_page"
+            android:title="@string/today_page_title"
+            android:summary="@string/today_page_summary"
+            android:defaultValue="false"
+            launcher:iconSpaceReserved="false" />
+
     <SwitchPreferenceCompat
         android:key="pref_show_hotseat_qsb"
         android:title="@string/pref_show_hotseat_qsb_title"

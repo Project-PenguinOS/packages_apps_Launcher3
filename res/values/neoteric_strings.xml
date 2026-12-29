@@ -3,7 +3,7 @@
      Copyright (C) 2023 Neoteric OS
      SPDX-License-Identifier: Apache-2.0
 -->
-<resources>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
 
     <!-- Application name -->
     <string name="neoteric_app_name" translatable="false">Penguin Launcher</string>
@@ -369,4 +369,56 @@
     <string name="drawer_list_summary">Choose between default list view or categorized folders (Caddy)</string>
     <string name="feed_default">Default</string>
     <string name="caddy_beta">Caddy (Beta)</string>
+
+    <!-- Widget page left of home -->
+    <string name="today_page">Widget page</string>
+    <string name="today_page_title">Widget page instead of Google</string>
+    <string name="today_page_summary">Swiping right from the first home screen opens a page of widgets</string>
+    <string name="today_calendar">Calendar</string>
+    <string name="today_weather">Weather</string>
+    <string name="today_stack">Batteries, photos and music</string>
+    <string name="today_tips">Tips</string>
+    <string name="today_battery">Battery</string>
+    <string name="today_stocks">Stocks</string>
+    <string name="today_screen_time">Screen time</string>
+    <string name="today_calendar_allow">Tap to show your events</string>
+    <string name="today_no_events">No Events Today</string>
+    <string name="today_no_more_events">No More Events Today</string>
+    <string name="today_event">Event</string>
+    <string name="today_all_day">All day</string>
+    <string name="today_weather_setup">Tap to set up weather</string>
+    <string name="today_now_playing">NOW PLAYING</string>
+    <string name="today_recently_played">RECENTLY PLAYED</string>
+    <string name="today_play">Play</string>
+    <string name="today_pause">Pause</string>
+    <string name="today_winter">Winter</string>
+    <string name="today_spring">Spring</string>
+    <string name="today_summer">Summer</string>
+    <string name="today_autumn">Autumn</string>
+    <string name="today_tip_edit">How to\nadd any widget here</string>
+    <string name="today_tip_stack">How to\nmove widgets around</string>
+    <string name="today_tip_library">How to\nuse the App Library</string>
+    <string name="today_tip_stocks">How to\nfollow your own stocks</string>
+    <string name="today_tip_glass">How to\nchange your home screen</string>
+    <string name="today_stocks_none">Tap to try again</string>
+    <string name="today_stocks_edit">Up to six symbols from Yahoo Finance, with commas between them. Example: ^NSEI, RELIANCE.NS, AAPL</string>
+    <string name="today_hours_minutes"><xliff:g id="hours">%1$d</xliff:g>h <xliff:g id="minutes">%2$d</xliff:g>m</string>
+    <string name="today_minutes"><xliff:g id="minutes">%1$d</xliff:g>m</string>
+    <string name="today_group_productivity">Productivity &amp; Finance</string>
+    <string name="today_group_social">Social</string>
+    <string name="today_group_utilities">Utilities</string>
+    <string name="today_group_games">Games</string>
+    <string name="today_group_entertainment">Entertainment</string>
+    <string name="today_group_creativity">Creativity</string>
+    <string name="today_group_reading">Reading</string>
+    <string name="today_group_travel">Travel</string>
+    <string name="today_edit">Edit</string>
+    <string name="today_done">Done</string>
+    <string name="today_add">Add widget</string>
+    <string name="today_add_failed">This widget could not be added</string>
+    <string name="today_own_widgets">Penguin widgets</string>
+    <string name="today_phone_widgets">From your apps</string>
+    <string name="today_small">Small</string>
+    <string name="today_medium">Medium</string>
+    <string name="today_large">Large</string>
 </resources>

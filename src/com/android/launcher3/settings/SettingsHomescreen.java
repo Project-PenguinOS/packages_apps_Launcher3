@@ -48,6 +48,7 @@ import com.android.launcher3.display.LauncherDisplayInfo;
 import com.android.launcher3.util.IosLayout;
 import com.android.launcher3.util.SafeCloseable;
 import com.android.launcher3.Utilities;
+import com.android.launcher3.today.TodayPrefs;
 import com.android.launcher3.util.SettingsCache;
 
 import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity;
@@ -365,7 +366,8 @@ public class SettingsHomescreen extends CollapsingToolbarBaseActivity
 
         private void updateIsGoogleAppEnabled() {
             if (mShowGoogleAppPref != null) {
-                mShowGoogleAppPref.setEnabled(Utilities.isGSAEnabled(getContext()));
+                mShowGoogleAppPref.setEnabled(Utilities.isGSAEnabled(getContext())
+                        && !TodayPrefs.isOn(getContext()));
             }
         }
 
@@ -451,6 +453,8 @@ public class SettingsHomescreen extends CollapsingToolbarBaseActivity
         public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
             if (KEY_QUICKSPACE_STYLE.equals(key)) {
                 updateQuickspaceStylePreferenceVisibility();
+            } else if (TodayPrefs.KEY.equals(key)) {
+                updateIsGoogleAppEnabled();
             }
         }
 
