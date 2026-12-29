@@ -20,6 +20,7 @@ import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import com.android.internal.penguin.luminous.Luminous
+import com.android.launcher3.BaseActivity.EVENT_STARTED
 import com.android.launcher3.CellLayout
 import com.android.launcher3.LauncherState
 import com.android.launcher3.Utilities
@@ -44,6 +45,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
     private var flight: Flight? = null
     private val springs = ArrayList<SpringAnimation>()
     private var playing = false
+    private var playOnStart = false
     // The home clock SystemUI flies to the always-on display while the screen locks.
     private var sleeping: CosClockView? = null
 
@@ -61,7 +63,13 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
 
     override fun playUnlockAnimation(unlocked: Boolean, duration: Long, startDelay: Long) {
         main.post {
-            if (!unlocked) finish() else if (!playing) play()
+            if (!unlocked) finish()
+            else if (!playing && launcher.isStarted) play()
+            else if (!playing && !playOnStart) {
+                // Unlocked from the ambient display, the launcher is still starting.
+                playOnStart = true
+                launcher.addEventCallback(EVENT_STARTED) { if (playOnStart) play() }
+            }
         }
     }
 
@@ -137,6 +145,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
     private fun play() {
         stop()
         playing = true
+        playOnStart = false
         val flight = flight
         val views = content()
         views.forEachIndexed { i, view ->
@@ -159,6 +168,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         main.removeCallbacks(failSafe)
         stop()
         playing = false
+        playOnStart = false
         content().forEach {
             it.scaleX = 1f
             it.scaleY = 1f
