@@ -148,7 +148,7 @@ constructor(
     }
 
     /** Alpha interpolates between [1, 0] between progress values [start, end] */
-    private fun getWindowAlpha(progress: Float): Float =
+    open fun getWindowAlpha(progress: Float): Float =
         when {
             progress <= alphaStartProgress -> 1f
             progress >= alphaEndProgress -> 0f

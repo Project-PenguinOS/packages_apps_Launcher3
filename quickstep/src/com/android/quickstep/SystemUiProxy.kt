@@ -514,6 +514,12 @@ constructor(
         }
     }
 
+    /** Tells the island that an app is flying into it, or has landed. */
+    fun onIslandFlight(packageName: String, landed: Boolean) =
+        executeWithErrorLog({ "Failed call onIslandFlight with arg: $packageName, $landed" }) {
+            systemUiProxy?.onIslandFlight(packageName, landed)
+        }
+
     fun takeScreenshot(request: ScreenshotRequest) =
         executeWithErrorLog({ "Failed call takeScreenshot" }) {
             systemUiProxy?.takeScreenshot(request)

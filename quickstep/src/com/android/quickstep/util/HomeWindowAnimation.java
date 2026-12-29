@@ -48,24 +48,30 @@ public final class HomeWindowAnimation implements RectFSpringAnim.OnUpdateListen
     private final RectF mWindowRect = new RectF();
     private final RectF mWidgetCrop = new RectF();
     private final Matrix mInverse = new Matrix();
+    private final RectF mStandInRect = new RectF();
     private final TransformParams mParams;
     private final float mStartRadius;
     private final float mEndRadius;
+    private final RectFSpringAnim mSpring;
     private final Callbacks mCallbacks;
     // Draws the flight once the window itself is gone; see createStandIn().
     @Nullable
     private View mStandIn;
     private float mStandInRadius;
+    // Which way is up for home in the window's own space, when the display has rotated.
+    private final float[] mUp = {0f, -1f};
     private float mAlpha = 1f;
 
     public HomeWindowAnimation(RectF sourceCrop, Matrix homeToWindow, TransformParams params,
-            float startRadius, float endRadius, Callbacks callbacks) {
+            float startRadius, float endRadius, RectFSpringAnim spring, Callbacks callbacks) {
         mSourceCrop = new RectF(sourceCrop);
         sourceCrop.roundOut(mCrop);
         mHomeToWindow = new Matrix(homeToWindow);
         mParams = params;
         mStartRadius = startRadius;
         mEndRadius = endRadius;
+        mSpring = spring;
+        homeToWindow.mapVectors(mUp);
         mCallbacks = callbacks;
     }
 
@@ -110,6 +116,9 @@ public final class HomeWindowAnimation implements RectFSpringAnim.OnUpdateListen
                 mMatrix.invert(mInverse);
                 radius = mInverse.mapRadius(windowRadius);
             }
+        } else if (mSpring.isCos() && !mSourceCrop.isEmpty()) {
+            radius = Utilities.mapRange(mSpring.getCosRadiusProgress(), mStartRadius, mEndRadius);
+            cropToWindowRect();
         } else {
             mMatrix.setRectToRect(mSourceCrop, mWindowRect, Matrix.ScaleToFit.FILL);
         }
@@ -119,6 +128,21 @@ public final class HomeWindowAnimation implements RectFSpringAnim.OnUpdateListen
         mStandInRadius = radius;
         updateStandIn();
         mCallbacks.onUpdate(currentRect, progress, mMatrix.mapRadius(radius));
+    }
+
+    /** Fills the rect with the window, scaled evenly and cut off at the end farthest from its top. */
+    private void cropToWindowRect() {
+        float scale = Math.max(mWindowRect.width() / mSourceCrop.width(),
+                mWindowRect.height() / mSourceCrop.height());
+        if (scale <= 0f) return;
+        float width = Math.min(mWindowRect.width() / scale, mSourceCrop.width());
+        float height = Math.min(mWindowRect.height() / scale, mSourceCrop.height());
+        float left = mUp[0] > 0.5f ? mSourceCrop.right - width : mSourceCrop.left;
+        float top = mUp[1] > 0.5f ? mSourceCrop.bottom - height : mSourceCrop.top;
+        mCrop.set(Math.round(left), Math.round(top), Math.round(left + width),
+                Math.round(top + height));
+        mMatrix.setScale(scale, scale);
+        mMatrix.postTranslate(mWindowRect.left - left * scale, mWindowRect.top - top * scale);
     }
 
     /** Returns a view showing [snapshot] that takes over this flight from the window. */
@@ -135,7 +159,10 @@ public final class HomeWindowAnimation implements RectFSpringAnim.OnUpdateListen
         view.setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View v, Outline outline) {
-                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), mStandInRadius);
+                outline.setRoundRect(mCrop.left - Math.round(mSourceCrop.left),
+                        mCrop.top - Math.round(mSourceCrop.top),
+                        mCrop.right - Math.round(mSourceCrop.left),
+                        mCrop.bottom - Math.round(mSourceCrop.top), mStandInRadius);
             }
         });
         view.setClipToOutline(true);
@@ -149,11 +176,12 @@ public final class HomeWindowAnimation implements RectFSpringAnim.OnUpdateListen
         if (mStandIn == null) {
             return;
         }
-        // The window surface transform: crop space onto the current window rect.
-        mStandIn.setScaleX(mWindowRect.width() / mSourceCrop.width());
-        mStandIn.setScaleY(mWindowRect.height() / mSourceCrop.height());
-        mStandIn.setTranslationX(mWindowRect.left);
-        mStandIn.setTranslationY(mWindowRect.top);
+        // Where the window surface transform puts the window.
+        mMatrix.mapRect(mStandInRect, mSourceCrop);
+        mStandIn.setScaleX(mStandInRect.width() / mSourceCrop.width());
+        mStandIn.setScaleY(mStandInRect.height() / mSourceCrop.height());
+        mStandIn.setTranslationX(mStandInRect.left);
+        mStandIn.setTranslationY(mStandInRect.top);
         mStandIn.setAlpha(mAlpha);
         mStandIn.invalidateOutline();
     }

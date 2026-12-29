@@ -101,6 +101,8 @@ public class ClipIconView extends View implements ClipPathView {
     private final Rect mEndRevealRect = new Rect();
     private PathWrapper mClipPath;
     private float mTaskCornerRadius;
+    private float mForegroundShiftX;
+    private float mForegroundShiftY;
 
     private final Rect mOutline = new Rect();
     private final Rect mFinalDrawableBounds = new Rect();
@@ -194,8 +196,14 @@ public class ClipIconView extends View implements ClipPathView {
 
         container.setPivotX(0);
         container.setPivotY(0);
-        container.setScaleX(scale);
-        container.setScaleY(scale);
+        // The outline and layers are whole pixels, blown up several times while the icon is window
+        // sized. Take up the rest here, or the edges and the logo move in steps.
+        boolean fitX = mIsAdaptiveIcon && !mIsMultiSpanSuperIcon && mOutline.width() > 0
+                && dp.getDeviceProperties().isLandscape();
+        boolean fitY = mIsAdaptiveIcon && !mIsMultiSpanSuperIcon && mOutline.height() > 0
+                && !dp.getDeviceProperties().isLandscape();
+        container.setScaleX(fitX ? rect.width() / mOutline.width() : scale);
+        container.setScaleY(fitY ? rect.height() / mOutline.height() : scale);
 
         container.invalidate();
     }
@@ -264,10 +272,14 @@ public class ClipIconView extends View implements ClipPathView {
             // Center align foreground
             int height = mFinalDrawableBounds.height();
             int width = mFinalDrawableBounds.width();
-            int diffY = dp.getDeviceProperties().isLandscape() ? 0
-                    : (int) (((height * drawableScale) - height) / 2);
-            int diffX = dp.getDeviceProperties().isLandscape() ? (int) (((width * drawableScale) - width) / 2)
-                    : 0;
+            float offsetY = dp.getDeviceProperties().isLandscape() ? 0
+                    : ((height * drawableScale) - height) / 2;
+            float offsetX = dp.getDeviceProperties().isLandscape()
+                    ? ((width * drawableScale) - width) / 2 : 0;
+            int diffY = (int) offsetY;
+            int diffX = (int) offsetX;
+            mForegroundShiftX = offsetX - diffX;
+            mForegroundShiftY = offsetY - diffY;
             sTmpRectFG.set(mForegroundBounds);
             sTmpRect.set(mFinalDrawableBounds);
             sTmpRect.offset(diffX, diffY);
@@ -485,6 +497,7 @@ public class ClipIconView extends View implements ClipPathView {
                 }
             }
         } else if (mForeground != null) {
+            canvas.translate(mForegroundShiftX, mForegroundShiftY);
             mForeground.draw(canvas);
         }
         canvas.restoreToCount(count2);
@@ -527,6 +540,8 @@ public class ClipIconView extends View implements ClipPathView {
         }
         mRevealAnimator = null;
         mTaskCornerRadius = 0;
+        mForegroundShiftX = 0;
+        mForegroundShiftY = 0;
         mOutline.setEmpty();
         mTaskViewArtist = null;
     }

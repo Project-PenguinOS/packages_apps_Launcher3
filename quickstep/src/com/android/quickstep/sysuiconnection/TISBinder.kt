@@ -47,6 +47,7 @@ import com.android.quickstep.TaskAnimationManager
 import com.android.quickstep.TaskUtils
 import com.android.quickstep.TouchInteractionHandler
 import com.android.quickstep.actioncorner.ActionCornerHandler
+import com.android.quickstep.cos.IslandFlight
 import com.android.quickstep.dagger.CONNECTION_CLEANER
 import com.android.quickstep.dagger.SysUIConnectionSingleton
 import com.android.quickstep.input.QuickstepKeyGestureEventsManager
@@ -323,6 +324,10 @@ internal constructor(
             }
         }
     }
+
+    @BinderThread
+    override fun onIslandTargetsChanged(targets: Bundle) =
+        uiExecutor.execute { IslandFlight.onTargetsChanged(targets) }
 
     override fun onActionCornerActivated(action: Int, displayId: Int) =
         uiExecutor.execute { withState { actionCornerHandler?.handleAction(action, displayId) } }

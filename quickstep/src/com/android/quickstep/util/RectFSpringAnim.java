@@ -19,11 +19,12 @@ package com.android.quickstep.util;
 import static java.lang.annotation.RetentionPolicy.SOURCE;
 
 import android.animation.Animator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.os.SystemClock;
+import android.view.Choreographer;
 
 import androidx.annotation.IntDef;
 import androidx.annotation.Nullable;
@@ -132,9 +133,14 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
     protected final float mDampingX;
     protected final float mDampingY;
     protected final float mRectStiffness;
-    private final float mRectDamping;
     private final boolean mCos;
-    private long mCosStartTime;
+    // How far down its height the rect is held in place: 0 at the top, 0.5 in the middle.
+    private float mCosAnchor;
+    private CosMotion mCosMotion = CosMotion.SWIPE_HOME;
+    private CosSpring[] mCosSprings;
+    private float mCosRadiusProgress;
+    private long mCosLastFrameNanos;
+    private final Choreographer.FrameCallback mCosFrame = this::onCosFrame;
 
     public RectFSpringAnim(SpringConfig config) {
         mStartRect = config.startRect;
@@ -149,8 +155,8 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         mDampingX = config.dampingX;
         mDampingY = config.dampingY;
         mRectStiffness = config.rectStiffness;
-        mRectDamping = config.rectDamping;
         mCos = config.cos;
+        mCosAnchor = config.cosAnchor;
 
         mCurrentY = getTrackedYFromRect(mStartRect);
     }
@@ -160,6 +166,9 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
     }
 
     private float getTrackedYFromRect(RectF rect) {
+        if (mCos) {
+            return rect.top + mCosAnchor * rect.height();
+        }
         switch (mTracking) {
             case TRACKING_TOP:
                 return rect.top;
@@ -173,6 +182,13 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
 
     public void onTargetPositionChanged() {
         if (isEnded() || mPaused) {
+            return;
+        }
+
+        if (mCos) {
+            if (mCosSprings != null) {
+                setCosTargets();
+            }
             return;
         }
 
@@ -225,6 +241,10 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
             return;
         }
         mPaused = true;
+        if (mCos) {
+            Choreographer.getInstance().removeFrameCallback(mCosFrame);
+            return;
+        }
         mRectXSpring.cancel();
         mRectYSpring.cancel();
         mRectScaleAnim.cancel();
@@ -241,6 +261,12 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         mCurrentY += dy;
         mCurrentScaleProgress = Utilities.boundToRange(
                 mCurrentScaleProgress - dy / mStartRect.height(), 0f, 1f);
+        if (mCos) {
+            mCosSprings[COS_SIZE].value = Utilities.mapRange(mCurrentScaleProgress,
+                    cosSize(mStartRect), cosSize(mTargetRect));
+            mCosSprings[COS_RATIO].value = Utilities.mapRange(mCurrentScaleProgress,
+                    cosRatio(mStartRect), cosRatio(mTargetRect));
+        }
         onUpdate();
     }
 
@@ -262,25 +288,160 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         return mAnimsStarted && !isEnded();
     }
 
-    /** How far the window has given way to its icon. */
-    public float getCosFadeProgress() {
-        if (mCosStartTime == 0) {
-            return 0f;
+    /** Picks the springs of a flight with OxygenOS motion. Call before it starts. */
+    public void setCosMotion(CosMotion motion) {
+        mCosMotion = motion;
+        if (motion == CosMotion.ISLAND) {
+            mCosAnchor = 0.5f;
         }
-        float t = Math.max(0, SystemClock.uptimeMillis() - mCosStartTime - 55) / 1000f;
-        float wt = 85f * t;
-        return 1 - (1 + wt) * (float) Math.exp(-wt);
+        mCurrentY = getTrackedYFromRect(mStartRect);
+    }
+
+    /** Opacity of the window over its icon, which stays opaque underneath. */
+    public float getCosWindowAlpha() {
+        return Utilities.boundToRange((0.7f - mCurrentScaleProgress) / 0.3f, 0f, 1f);
+    }
+
+    /** The corners round on a spring of their own; see {@link #getCosRadius}. */
+    public float getCosRadiusProgress() {
+        return mCosRadiusProgress;
+    }
+
+    /**
+     * On-screen corner radius of the current rect, given those of the start and target rects. The
+     * corners change in proportion to the window, not on screen.
+     */
+    public float getCosRadius(float startRadius, float targetRadius) {
+        return mCurrentRect.width() * Utilities.mapRange(mCosRadiusProgress,
+                startRadius / Math.max(1f, mStartRect.width()),
+                targetRadius / Math.max(1f, mTargetRect.width()));
     }
 
     public boolean isCos() {
         return mCos;
     }
 
+    public boolean isIslandFlight() {
+        return mCos && mCosMotion == CosMotion.ISLAND;
+    }
+
     public RectF getCurrentRect() {
         return mCurrentRect;
     }
 
+    /** Whether a cos flight animates the width, and takes the height from the shape. */
+    private boolean isCosWidthDriven() {
+        return mStartRect.height() >= mStartRect.width();
+    }
+
+    private float cosSize(RectF rect) {
+        return isCosWidthDriven() ? rect.width() : rect.height();
+    }
+
+    private float cosRatio(RectF rect) {
+        return isCosWidthDriven() ? rect.height() / Math.max(1f, rect.width())
+                : rect.width() / Math.max(1f, rect.height());
+    }
+
+    private void setCosTargets() {
+        mCosSprings[COS_X].target = mTargetRect.centerX();
+        mCosSprings[COS_Y].target = getTrackedYFromRect(mTargetRect);
+        mCosSprings[COS_SIZE].target = cosSize(mTargetRect);
+        mCosSprings[COS_RATIO].target = cosRatio(mTargetRect);
+        mCosSprings[COS_RADIUS].target = 1f;
+    }
+
+    private void startCosSprings(Context context, PointF velocityPxPerMs) {
+        if (mCosSprings == null) {
+            // Stretches the motion along with the animator duration scale.
+            float scale = Math.max(ValueAnimator.getDurationScale(), 0.01f);
+            CosMotion m = mCosMotion;
+            mCosSprings = new CosSpring[]{
+                    new CosSpring(m.moveStiffness, m.damping, scale, 1f),
+                    new CosSpring(m.moveStiffness, m.dampingY, scale, 1f),
+                    new CosSpring(m.stiffness, m.damping, scale, 1f),
+                    new CosSpring(m.stiffness, m.damping, scale, 0.001f),
+                    new CosSpring(COS_RADIUS_STIFFNESS, 1f, scale, 0.001f)};
+            mCosSprings[COS_SIZE].value = cosSize(mStartRect);
+            mCosSprings[COS_RATIO].value = cosRatio(mStartRect);
+        }
+        mCosSprings[COS_X].value = mCurrentCenterX;
+        mCosSprings[COS_Y].value = mCurrentY;
+        setCosTargets();
+        if (mCosMotion == CosMotion.BACK) {
+            velocityPxPerMs = new PointF();
+        }
+
+        // The lower the target, the more of the finger's speed the window keeps.
+        float low = Utilities.boundToRange(mTargetRect.centerY()
+                / context.getResources().getDisplayMetrics().heightPixels, 0f, 1f);
+        float maxX = Utilities.mapRange(low, 9f, 10f);
+        float maxY = Utilities.mapRange(low, 6f, 10f);
+        float vx = Utilities.boundToRange(
+                velocityPxPerMs.x * Utilities.mapRange(low, 0.4f, 0.6f), -maxX, maxX);
+        float vy = Utilities.boundToRange(
+                velocityPxPerMs.y * Utilities.mapRange(low, 0.2f, 0.6f), -maxY, maxY);
+        float vSize = Utilities.boundToRange(
+                vy * Utilities.mapRange(low, 1.5f, 1.3f), -10f, 10f) * 1000;
+        float sizeChange = cosSize(mTargetRect) - cosSize(mStartRect);
+        if (mCosMotion == CosMotion.ISLAND) {
+            // A hard flick would shrink the window away before it gets there.
+            vSize = sizeChange * COS_ISLAND_PULL;
+        }
+        float ratioChange = cosRatio(mTargetRect) - cosRatio(mStartRect);
+        float vRatio = Math.abs(sizeChange) < 1f ? 0f : Math.copySign(
+                Math.min(Math.abs(ratioChange * vSize / sizeChange), 5f), vSize);
+        mCosSprings[COS_X].velocity = vx * 1000;
+        mCosSprings[COS_Y].velocity = vy * Utilities.mapRange(low, 0.2f, 0.3f) * 1000;
+        mCosSprings[COS_SIZE].velocity = vSize;
+        mCosSprings[COS_RATIO].velocity = vRatio;
+        mCosSprings[COS_RADIUS].velocity = 0f;
+
+        setCanRelease(false);
+        mAnimsStarted = true;
+        mCosLastFrameNanos = 0;
+        Choreographer.getInstance().postFrameCallback(mCosFrame);
+    }
+
+    private void onCosFrame(long frameTimeNanos) {
+        if (!mAnimsStarted || mPaused || isEnded()) {
+            return;
+        }
+        // Already one step along on the first frame, so the window does not stop where the finger
+        // let go of it.
+        long step = mCosLastFrameNanos == 0
+                ? Choreographer.getInstance().getFrameIntervalNanos()
+                : frameTimeNanos - mCosLastFrameNanos;
+        mCosLastFrameNanos = frameTimeNanos;
+        boolean atRest = true;
+        for (CosSpring spring : mCosSprings) {
+            atRest &= spring.advance(step / 1e9);
+        }
+        if (atRest) {
+            end();
+            return;
+        }
+        readCosSprings();
+        onUpdate();
+        if (mAnimsStarted && !mPaused) {
+            Choreographer.getInstance().postFrameCallback(mCosFrame);
+        }
+    }
+
+    private void readCosSprings() {
+        mCurrentCenterX = mCosSprings[COS_X].value;
+        mCurrentY = mCosSprings[COS_Y].value;
+        mCosRadiusProgress = mCosSprings[COS_RADIUS].value;
+        float change = cosSize(mTargetRect) - cosSize(mStartRect);
+        mCurrentScaleProgress = Math.abs(change) < 1f ? mCosRadiusProgress
+                : (mCosSprings[COS_SIZE].value - cosSize(mStartRect)) / change;
+    }
+
     private void startSprings(Context context, PointF velocityPxPerMs) {
+        if (mCos) {
+            startCosSprings(context, velocityPxPerMs);
+            return;
+        }
         // Only tell caller that we ended if both x and y animations have ended.
         OnAnimationEndListener onXEndListener = ((animation, canceled, centerX, velocityX) -> {
             if (mPaused) return;
@@ -316,12 +477,6 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         yVelocityPxPerS = adjustVelocity(
                 yVelocityPxPerS, minVelocityYPxPerS, maxVelocityYPxPerS, fallOffFactor);
 
-        if (mCos) {
-            // OxygenOS turns the window home at once: no drift on along the swipe.
-            if ((endX - startX) * xVelocityPxPerS < 0) xVelocityPxPerS *= 0.25f;
-            if ((endY - startY) * yVelocityPxPerS < 0) yVelocityPxPerS = 0f;
-        }
-
         mRectXSpring =
                 new SpringAnimation(this, RECT_CENTER_X)
                         .setSpring(
@@ -344,17 +499,7 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
                         .addEndListener(onYEndListener);
 
         float scaleVelocity = velocityPxPerMs.y * minVisibleChange;
-        if (mCos) {
-            // Keep the window shrinking at the pace it had under the finger: OxygenOS flies it
-            // home at about 2.8 screen widths a second from the moment the finger lifts.
-            float span = Math.max(1f, mStartRect.width() - mTargetRect.width());
-            float flight = 2.8f * context.getResources().getDisplayMetrics().widthPixels / span;
-            scaleVelocity = Utilities.boundToRange(Math.max(flight,
-                    -velocityPxPerMs.y * 1000 / mStartRect.height()), 0f, 12f);
-            mCosStartTime = SystemClock.uptimeMillis();
-        }
-        float dampingZ = mRectDamping >= 0 ? mRectDamping
-                : rp.getFloat(R.dimen.swipe_up_rect_scale_damping_ratio_v2);
+        float dampingZ = rp.getFloat(R.dimen.swipe_up_rect_scale_damping_ratio_v2);
         mRectScaleAnim =
                 new SpringAnimation(this, RECT_SCALE_PROGRESS)
                         .setSpring(
@@ -362,8 +507,7 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
                                         .setStiffness(mRectStiffness)
                                         .setDampingRatio(dampingZ))
                         .setStartVelocity(scaleVelocity)
-                        // ColorOS lets the size spring pass its target for the landing bounce.
-                        .setMaxValue(mCos ? 1.25f : 1f)
+                        .setMaxValue(1f)
                         .setMinimumVisibleChange(minVisibleChange)
                         .addEndListener((animation, canceled, value, velocity) -> {
                             if (mPaused) return;
@@ -382,7 +526,17 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
 
     public void end() {
         mPaused = false;
-        if (mAnimsStarted) {
+        if (mAnimsStarted && mCos) {
+            Choreographer.getInstance().removeFrameCallback(mCosFrame);
+            setCosTargets();
+            for (CosSpring spring : mCosSprings) {
+                spring.value = spring.target;
+                spring.velocity = 0f;
+            }
+            readCosSprings();
+            mCurrentScaleProgress = 1f;
+            onUpdate();
+        } else if (mAnimsStarted) {
             if (mRectXSpring.canSkipToEnd()) {
                 mRectXSpring.skipToEnd();
             }
@@ -423,14 +577,15 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
                     mTargetRect.width());
             float currentHeight = Utilities.mapRange(mCurrentScaleProgress, mStartRect.height(),
                     mTargetRect.height());
-            if (mCos && mStartRect.width() > 0 && mTargetRect.width() > 0) {
-                // The landing bounce changes the size, not the shape.
-                currentHeight = currentWidth * Utilities.mapRange(
-                        Math.min(mCurrentScaleProgress, 1f),
-                        mStartRect.height() / mStartRect.width(),
-                        mTargetRect.height() / mTargetRect.width());
-            }
-            switch (mTracking) {
+            if (mCos) {
+                float size = mCosSprings[COS_SIZE].value;
+                float other = size * mCosSprings[COS_RATIO].value;
+                currentWidth = isCosWidthDriven() ? size : other;
+                currentHeight = isCosWidthDriven() ? other : size;
+                float top = mCurrentY - mCosAnchor * currentHeight;
+                mCurrentRect.set(mCurrentCenterX - currentWidth / 2, top,
+                        mCurrentCenterX + currentWidth / 2, top + currentHeight);
+            } else switch (mTracking) {
                 case TRACKING_TOP:
                     mCurrentRect.set(mCurrentCenterX - currentWidth / 2,
                             mCurrentY,
@@ -503,6 +658,75 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         return (max + scaled) * sign;
     }
 
+    private static final int COS_X = 0;
+    private static final int COS_Y = 1;
+    private static final int COS_SIZE = 2;
+    private static final int COS_RATIO = 3;
+    private static final int COS_RADIUS = 4;
+    private static final float COS_RADIUS_STIFFNESS = 400f;
+    // How fast the island pulls a window in from the start, in flights per second.
+    private static final float COS_ISLAND_PULL = 9f;
+
+    /** The springs OxygenOS 17 flies a closing window on; into the island, those of iOS. */
+    public enum CosMotion {
+        SWIPE_HOME(200f, 200f, 0.82f, 0.80f),
+        BACK(250f, 250f, 0.84f, 0.84f),
+        ISLAND(100f, 220f, 1f, 0.7f);
+
+        final float stiffness;
+        final float moveStiffness;
+        final float damping;
+        final float dampingY;
+
+        CosMotion(float stiffness, float moveStiffness, float damping, float dampingY) {
+            this.stiffness = stiffness;
+            this.moveStiffness = moveStiffness;
+            this.damping = damping;
+            this.dampingY = dampingY;
+        }
+    }
+
+    /**
+     * One value on a spring, solved exactly for each step. All of a flight's springs are advanced
+     * together, for a single surface transaction a frame.
+     */
+    private static final class CosSpring {
+        private final double mOmega;
+        private final double mDamping;
+        private final float mVisibleChange;
+        float value;
+        float velocity;
+        float target;
+
+        CosSpring(float stiffness, float damping, float durationScale, float visibleChange) {
+            mOmega = Math.sqrt(stiffness) / durationScale;
+            mDamping = damping;
+            mVisibleChange = visibleChange;
+        }
+
+        /** Returns whether the value has come to rest at its target. */
+        boolean advance(double seconds) {
+            double x = value - target;
+            double decay = mDamping * mOmega;
+            double e = Math.exp(-decay * seconds);
+            double b;
+            if (mDamping < 1) {
+                double w = mOmega * Math.sqrt(1 - mDamping * mDamping);
+                double cos = Math.cos(w * seconds);
+                double sin = Math.sin(w * seconds);
+                b = (velocity + decay * x) / w;
+                value = (float) (target + e * (x * cos + b * sin));
+                velocity = (float) (e * ((b * w - decay * x) * cos - (x * w + decay * b) * sin));
+            } else {
+                b = velocity + decay * x;
+                value = (float) (target + e * (x + b * seconds));
+                velocity = (float) (e * (velocity - decay * b * seconds));
+            }
+            return Math.abs(value - target) < mVisibleChange
+                    && Math.abs(velocity) < mVisibleChange * 60;
+        }
+    }
+
     public interface OnUpdateListener {
         /**
          * Called when an update is made to the animation.
@@ -523,8 +747,8 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         protected float dampingX;
         protected float dampingY;
         protected float rectStiffness;
-        protected float rectDamping = -1f;
         protected boolean cos;
+        protected float cosAnchor = 0.5f;
         protected float minVisChange;
         protected int maxVelocityPxPerS;
 
@@ -543,9 +767,6 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
      */
     public static class DefaultSpringConfig extends SpringConfig {
 
-        /** ColorOS lets the landing icon dip to about 95% of its size. */
-        private static final float COS_CLOSE_BOUNCE_SIZE_FRACTION = 0.05f;
-
         public DefaultSpringConfig(Context context, DeviceProfile deviceProfile,
                 RectF startRect, RectF targetRect) {
             super(context, startRect, targetRect);
@@ -557,35 +778,17 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
             dampingX = rp.getFloat(R.dimen.swipe_up_rect_x_damping_ratio);
             dampingY = rp.getFloat(R.dimen.swipe_up_rect_y_damping_ratio);
             rectStiffness = rp.getFloat(R.dimen.swipe_up_rect_scale_stiffness_v2);
-            if (QuickstepTransitionManager.cosExperience(context)) {
-                // ColorOS 17 values: about 18 rad/s, landing with a fixed-size bounce. Derive the
-                // damping from the travel so it is the same on any screen.
-                stiffnessX = 330f;
-                dampingX = 1f;
-                stiffnessY = 250f;
-                dampingY = cosBounceDamping(
-                        rp.getDimension(R.dimen.cos_close_bounce_distance),
-                        Math.abs(targetRect.centerY() - startRect.centerY()));
-                rectStiffness = 330f;
-                rectDamping = cosBounceDamping(
-                        COS_CLOSE_BOUNCE_SIZE_FRACTION * targetRect.width(),
-                        startRect.width() - targetRect.width());
-                cos = true;
+            cos = QuickstepTransitionManager.cosExperience(context);
+            if (deviceProfile != null) {
+                // From the top of the first row of icons down to the middle of the dock.
+                float top = deviceProfile.getWorkspaceProfile().getWorkspacePadding().top;
+                float bottom = deviceProfile.getDeviceProperties().getHeightPx();
+                cosAnchor = 0.5f * Utilities.boundToRange(
+                        (targetRect.top - top) / Math.max(1f, bottom - top), 0f, 1f);
             }
 
             this.startRect = startRect;
             this.targetRect = targetRect;
-        }
-
-        /**
-         * Damping ratio for which a spring released from rest overshoots its target by
-         * {@code overshoot} after travelling {@code distance}.
-         */
-        private static float cosBounceDamping(float overshoot, float distance) {
-            if (overshoot <= 0f || distance <= overshoot) return 1f;
-            double l = Math.log(overshoot / distance);
-            return Utilities.boundToRange(
-                    (float) (-l / Math.sqrt(Math.PI * Math.PI + l * l)), 0.5f, 1f);
         }
 
         private @Tracking int getDefaultTracking(@Nullable DeviceProfile deviceProfile) {

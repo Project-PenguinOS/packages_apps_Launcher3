@@ -412,7 +412,8 @@ public abstract class SwipeUpAnimationLogic implements
                 homeToWindowPositionMap,
                 transformParams,
                 taskViewSimulator,
-                invariantStartRect);
+                invariantStartRect,
+                anim);
         anim.addAnimatorListener(runner);
         anim.addOnUpdateListener(runner);
         if (runner.mHomeWindowAnimation != null) {
@@ -463,7 +464,8 @@ public abstract class SwipeUpAnimationLogic implements
                 Matrix homeToWindowPositionMap,
                 TransformParams transformParams,
                 TaskViewSimulator taskViewSimulator,
-                RectF invariantStartRect) {
+                RectF invariantStartRect,
+                RectFSpringAnim spring) {
             mAnimationFactory = factory;
             mHomeAnim = factory.createActivityAnimationToHome();
             mCropRectF = cropRectF;
@@ -489,7 +491,7 @@ public abstract class SwipeUpAnimationLogic implements
                     : (Math.max(0, mDp.getDeviceProperties().getWidthPx() - invariantStartRect.left));
             mHomeWindowAnimation = mTargetTaskView == null
                     ? new HomeWindowAnimation(cropRectF, homeToWindowPositionMap, transformParams,
-                            mStartRadius, mEndRadius, new HomeWindowAnimation.Callbacks() {
+                            mStartRadius, mEndRadius, spring, new HomeWindowAnimation.Callbacks() {
                         @Override public float getWindowAlpha(float progress) {
                             return factory.getWindowAlpha(progress);
                         }

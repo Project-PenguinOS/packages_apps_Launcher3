@@ -25,6 +25,7 @@ import static com.android.quickstep.util.FloatingIconViewHelper.getFloatingIconV
 import android.graphics.RectF;
 import android.view.View;
 import com.android.app.animation.Interpolators;
+import com.android.launcher3.BubbleTextView;
 import com.android.launcher3.QuickstepTransitionManager;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.uioverrides.QuickstepLauncher;
@@ -56,6 +57,18 @@ public final class HomeIconAnimation {
     public boolean isInHotseat() {
         return mTargetView.getTag() instanceof ItemInfo item && item.isInHotseat();
     }
+    /** Corner radius, in the window's own pixels, that matches the icon once it has landed on it. */
+    public float getEndRadius(RectF crop) {
+        if (mTargetView instanceof BubbleTextView btv && btv.isMultiSpan()) {
+            return btv.getIconBackgroundCornerRadius()
+                    * crop.width() / Math.max(1f, getTargetRect().width());
+        }
+        if (!QuickstepTransitionManager.cosExperience(mLauncher)
+                || !(mTargetView instanceof BubbleTextView)) {
+            return crop.width() / 2f;
+        }
+        return crop.width() * QuickstepTransitionManager.iconCornerFraction(mLauncher);
+    }
     public void setAnimation(RectFSpringAnim spring) {
         mSpring = spring;
         spring.addAnimatorListener(mIcon);
@@ -67,12 +80,14 @@ public final class HomeIconAnimation {
         mIcon.setFastFinishRunnable(spring::end);
     }
     public float getWindowAlpha(float progress) {
-        return mSpring != null && mSpring.isCos() ? 1 - mSpring.getCosFadeProgress()
+        return mSpring != null && mSpring.isCos() ? mSpring.getCosWindowAlpha()
                 : 1 - Interpolators.clampToProgress(
                         progress, CLOSE_WINDOW_FADE_START, CLOSE_WINDOW_FADE_END);
     }
     public void update(RectF rect, float progress, float radius, int overlayAlpha) {
-        float iconAlpha = mSpring != null && mSpring.isCos() ? mSpring.getCosFadeProgress()
+        // The window fades out over an opaque icon, or home would show through the two.
+        float iconAlpha = mSpring != null && mSpring.isCos()
+                ? (mSpring.getCosWindowAlpha() < 1f ? 1f : 0f)
                 : Interpolators.clampToProgress(progress, CLOSE_ICON_FADE_START, CLOSE_ICON_FADE_END);
         mIcon.update(iconAlpha, rect, progress, 1f - SHAPE_PROGRESS_DURATION,
                 radius, false, overlayAlpha);

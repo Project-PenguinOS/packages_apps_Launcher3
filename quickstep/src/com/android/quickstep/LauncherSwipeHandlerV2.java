@@ -36,7 +36,6 @@ import androidx.annotation.Nullable;
 import com.android.app.animation.Interpolators;
 import com.android.launcher3.Flags;
 import com.android.launcher3.LauncherAnimUtils;
-import com.android.launcher3.BubbleTextView;
 import com.android.launcher3.LauncherState;
 import com.android.launcher3.anim.AnimatorPlaybackController;
 import com.android.launcher3.statehandlers.DesktopVisibilityController;
@@ -47,6 +46,7 @@ import com.android.launcher3.util.StableViewInfo;
 import com.android.launcher3.views.ClipIconView;
 import com.android.launcher3.views.FloatingView;
 import com.android.launcher3.widget.LauncherAppWidgetHostView;
+import com.android.quickstep.cos.IslandFlight;
 import com.android.quickstep.util.ActiveGestureLog;
 import com.android.quickstep.util.RectFSpringAnim;
 import com.android.quickstep.util.HomeIconAnimation;
@@ -114,6 +114,15 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
             };
         }
 
+        IslandFlight island = targetTaskView != null || isTargetTranslucent || appCanEnterPip
+                || mIsSwipeForSplit || isFloatDrop()
+                ? null : IslandFlight.create(mContainer, runningTaskTarget);
+        if (island != null) {
+            mContainer.getRootView().setForceHideBackArrow(true);
+            mHandOffAnimationToHome = false;
+            return createIslandHomeAnimationFactory(island);
+        }
+
         TaskView sourceTaskView = mRecentsView == null && targetTaskView == null
                 ? null
                 : targetTaskView == null
@@ -151,6 +160,24 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
         return createIconHomeAnimationFactory(workspaceView, targetTaskView);
     }
 
+    private HomeAnimationFactory createIslandHomeAnimationFactory(IslandFlight island) {
+        return new LauncherHomeAnimationFactory() {
+            @NonNull @Override public RectF getWindowTargetRect() { return island.getTargetRect(); }
+            @Override public float getEndRadius(RectF crop) { return island.getEndRadius(crop); }
+            @Override public void setAnimation(RectFSpringAnim anim) { island.setAnimation(anim); }
+            @Override protected float getWindowAlpha(float progress) {
+                return island.getWindowAlpha(progress);
+            }
+            @Override protected void playScalingRevealAnimation() {
+                if (mContainer != null) {
+                    new ScalingWorkspaceRevealAnim(mContainer, null, null,
+                            false /* playAlphaReveal */, true /* playBlur */,
+                            false /* hotseatTarget */, true /* fadeInHome */).start();
+                }
+            }
+        };
+    }
+
     private HomeAnimationFactory createIconHomeAnimationFactory(
             View workspaceView, @Nullable TaskView targetTaskView) {
         HomeIconAnimation icon = new HomeIconAnimation(mContainer, workspaceView);
@@ -170,14 +197,7 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
             @Override protected void playScalingRevealAnimation() { icon.createReveal(false).start(); }
             @Override public void onCancel() { icon.cancel(); }
             @Override public boolean isAnimationReady() { return icon.isAnimationReady(); }
-            @Override public float getEndRadius(RectF cropRectF) {
-                if (workspaceView instanceof BubbleTextView btv && btv.isMultiSpan()) {
-                    float targetWidth = Math.max(1f, icon.getTargetRect().width());
-                    return btv.getIconBackgroundCornerRadius()
-                            * (cropRectF.width() / targetWidth);
-                }
-                return super.getEndRadius(cropRectF);
-            }
+            @Override public float getEndRadius(RectF crop) { return icon.getEndRadius(crop); }
             @Override public void setTaskViewArtist(ClipIconView.TaskViewArtist artist) {
                 icon.setTaskViewArtist(artist);
             }

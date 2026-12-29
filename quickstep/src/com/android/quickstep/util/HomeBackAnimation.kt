@@ -34,6 +34,7 @@ import com.android.launcher3.anim.AnimationSuccessListener
 import com.android.launcher3.anim.AnimatorPlaybackController
 import com.android.launcher3.states.StateAnimationConfig
 import com.android.launcher3.uioverrides.QuickstepLauncher
+import com.android.quickstep.cos.IslandFlight
 import com.android.quickstep.views.RecentsView
 import com.android.quickstep.RemoteAnimationTargets
 
@@ -50,7 +51,9 @@ class HomeBackAnimation(
     private val dp = launcher.deviceProfile
     private val applier = SurfaceTransactionApplier(launcher.dragLayer)
     private val returningToDrawer = launcher.isInState(LauncherState.ALL_APPS)
-    private val icon = targetView?.let { HomeIconAnimation(launcher, it) }
+    private val island = if (returningToDrawer) null else IslandFlight.create(launcher, target)
+    private val icon =
+        if (island != null) null else targetView?.let { HomeIconAnimation(launcher, it) }
     private var removeScrimOnNextFrame = true
     private var scrimReleased = false
     private var finished = false
@@ -63,10 +66,10 @@ class HomeBackAnimation(
         check(homeToWindow.invert(inverse))
         inverse.mapRect(it)
     }
-    private val targetRect = icon?.targetRect ?: defaultTargetRect()
+    private val targetRect = island?.targetRect ?: icon?.targetRect ?: defaultTargetRect()
     private val spring = HomeWindowAnimation.createSpring(
         launcher, dp, startRect, targetRect, icon?.isInHotseat == true, false,
-    )
+    ).also { it.setCosMotion(RectFSpringAnim.CosMotion.BACK) }
     private val homeAnimation: AnimatorPlaybackController = if (returningToDrawer) {
         // Back returns to its original drawer; a swipe-home always selects NORMAL.
         AnimatorPlaybackController.wrap(AnimatorSet(), 1)
@@ -92,9 +95,13 @@ class HomeBackAnimation(
         )
     ).setSyncTransactionApplier(applier)
     private val renderer = HomeWindowAnimation(
-        sourceCrop, homeToWindow, params, previewCornerRadius, sourceCrop.width() / 2f,
+        sourceCrop, homeToWindow, params, previewCornerRadius,
+        island?.getEndRadius(sourceCrop) ?: icon?.getEndRadius(sourceCrop)
+            ?: (sourceCrop.width() / 2f),
+        spring,
         object : HomeWindowAnimation.Callbacks {
-            override fun getWindowAlpha(progress: Float): Float = icon?.getWindowAlpha(progress)
+            override fun getWindowAlpha(progress: Float): Float = island?.getWindowAlpha(progress)
+                ?: icon?.getWindowAlpha(progress)
                 ?: when {
                     progress <= 0f -> 1f
                     progress >= 0.85f -> 0f
@@ -108,6 +115,7 @@ class HomeBackAnimation(
 
     init {
         icon?.setAnimation(spring)
+        island?.setAnimation(spring)
         spring.addOnUpdateListener(object : RectFSpringAnim.OnUpdateListener {
             override fun onUpdate(rect: RectF, progress: Float) {
                 homeAnimation.setPlayFraction(progress)

@@ -35,6 +35,7 @@ import static android.window.StartingWindowInfo.STARTING_WINDOW_TYPE_SPLASH_SCRE
 import static com.android.app.animation.Interpolators.AGGRESSIVE_EASE;
 import static com.android.app.animation.Interpolators.DECELERATE_1_5;
 import static com.android.app.animation.Interpolators.DECELERATE_1_7;
+import static com.android.app.animation.Interpolators.ACCELERATE_1_5;
 import static com.android.app.animation.Interpolators.EXAGGERATED_EASE;
 import static com.android.app.animation.Interpolators.LINEAR;
 import static com.android.internal.util.LatencyTracker.ACTION_DESKTOP_MODE_EXIT_MODE_ON_LAST_WINDOW_CLOSE;
@@ -135,6 +136,8 @@ import com.android.launcher3.anim.AnimatorListeners;
 import com.android.launcher3.compat.AccessibilityManagerCompat;
 import com.android.launcher3.desktop.DesktopAppLaunchTransition.AppLaunchType;
 import com.android.launcher3.dragndrop.DragLayer;
+import com.android.launcher3.graphics.ShapeDelegate;
+import com.android.launcher3.graphics.ThemeManager;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.remoteanimations.AnimOpenProperties;
 import com.android.launcher3.remoteanimations.ContainerAnimationRunner;
@@ -157,6 +160,7 @@ import com.android.quickstep.LauncherBackAnimationController;
 import com.android.quickstep.SplitRecentsAnimUtils;
 import com.android.quickstep.SystemUiProxy;
 import com.android.quickstep.TaskViewUtils;
+import com.android.quickstep.cos.IslandFlight;
 import com.android.quickstep.util.AlreadyStartedBackAnimState;
 import com.android.quickstep.util.AnimatorBackState;
 import com.android.quickstep.util.BackAnimState;
@@ -212,8 +216,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
     private static final long APP_LAUNCH_ALPHA_DURATION = 100;
     private static final long APP_LAUNCH_ALPHA_START_DELAY = 20;
-    // ColorOS 17 has the window fully in place of its icon 43 ms into a launch.
-    private static final long COS_LAUNCH_ALPHA_DURATION = 43;
+    // The window covers its icon by this point of a launch, before the icon looks blown up.
+    private static final float COS_LAUNCH_FADE_END = 0.1f;
     // ColorOS 17 zooms the wallpaper in over half a second, half way at 85 ms.
     private static final long COS_LAUNCH_DEPTH_DURATION = 500;
     // OxygenOS 16 grows the window out of its icon on one spring of stiffness 420 and damping
@@ -393,208 +397,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         }
     };
 
-
-    private LaunchPreview mImmediatePreview;
-
-    /** Give icon taps their first frame without waiting for WM's opening app surface. */
-    public void beginImmediateAppLaunch(View source, ItemInfo item) {
-        if (!mCosLaunch || !(source instanceof BubbleTextView icon) || item == null
-                || item.itemType != LauncherSettings.Favorites.ITEM_TYPE_APPLICATION
-                || item.shouldUseBackgroundAnimation() || icon.getIcon() == null
-                || !source.isAttachedToWindow() || mLauncher.isInMultiWindowMode()
-                || mLauncher.shouldShowHomeBehindDesktop()
-                || !mLauncher.getSystemService(android.os.PowerManager.class).isInteractive()) {
-            return;
-        }
-        if (mImmediatePreview != null && mImmediatePreview.source == source
-                && mImmediatePreview.item == item) return;
-        cancelImmediateAppLaunch();
-        android.view.ViewGroup root = (android.view.ViewGroup) mDragLayer.getParent();
-        if (root == null || root.getWidth() == 0 || root.getHeight() == 0) return;
-        mImmediatePreview = new LaunchPreview(root, icon, item);
-        mImmediatePreview.start();
-    }
-
-    public void cancelImmediateAppLaunch() {
-        if (mImmediatePreview != null) mImmediatePreview.remove();
-    }
-
-    public void cancelImmediateAppLaunch(View source) {
-        if (mImmediatePreview != null && mImmediatePreview.source == source) {
-            mImmediatePreview.remove();
-        }
-    }
-
-    /** A noninteractive overlay, using the same crop/scale path as the real opening window. */
-    private final class LaunchPreview extends View implements Runnable {
-        final BubbleTextView source;
-        final ItemInfo item;
-        final android.view.ViewGroup root;
-        final RectF iconBounds = new RectF();
-        final RectF frame = new RectF();
-        final Rect drawableBounds = new Rect();
-        final Rect predictedScreenBounds = new Rect();
-        final android.graphics.Paint fill = new android.graphics.Paint(
-                android.graphics.Paint.ANTI_ALIAS_FLAG);
-        final android.graphics.drawable.Drawable logo;
-        final Rect targetBounds = new Rect();
-        final float originalAlpha;
-        final long started = android.os.SystemClock.uptimeMillis();
-        final Runnable timeout = this::remove;
-        boolean removed;
-        boolean handedOff;
-
-        LaunchPreview(android.view.ViewGroup root, BubbleTextView source, ItemInfo item) {
-            super(mLauncher);
-            this.root = root;
-            this.source = source;
-            this.item = item;
-            originalAlpha = source.getAlpha();
-            Rect local = new Rect();
-            source.getIconBounds(local);
-            Utilities.getBoundsForViewInDragLayer(mDragLayer, source, local,
-                    false, null, iconBounds);
-            int[] dragLocation = new int[2];
-            int[] rootLocation = new int[2];
-            mDragLayer.getLocationOnScreen(dragLocation);
-            root.getLocationOnScreen(rootLocation);
-            iconBounds.offset(dragLocation[0] - rootLocation[0],
-                    dragLocation[1] - rootLocation[1]);
-            Rect target = new Rect(0, 0, root.getWidth(), root.getHeight());
-            if (mDeviceProfile.getDeviceProperties().getTaskbarConfiguration().isTaskbarPresent()
-                    && mDeviceProfile.getTaskbarProfile().isTaskbarPresentInApps()
-                    && !isTransientTaskbar()) {
-                int bottom = mSystemUiProxy.getHomeVisibilityState().getNavbarInsetPosition()
-                        - rootLocation[1];
-                if (bottom > 0) target.bottom = Math.min(target.bottom, bottom);
-            }
-            predictedScreenBounds.set(target);
-            predictedScreenBounds.offset(rootLocation[0], rootLocation[1]);
-            targetBounds.set(target);
-            android.graphics.drawable.Drawable.ConstantState state =
-                    source.getIcon().getConstantState();
-            logo = state == null ? source.getIcon() : state.newDrawable(getResources()).mutate();
-            // Grow the icon itself, as OxygenOS does: fill with the icon's own background.
-            fill.setColor(iconBackgroundColor(logo));
-            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            setClickable(false);
-        }
-
-        /** The opaque colour just inside the top edge of the icon's shape. */
-        private int iconBackgroundColor(android.graphics.drawable.Drawable icon) {
-            final int size = 48;
-            int color = 0xffffffff;
-            Rect bounds = new Rect(icon.getBounds());
-            try {
-                // Icons hold hardware bitmaps, which a software canvas cannot draw: record the
-                // icon, render it on the GPU and read back a software copy.
-                android.graphics.Picture picture = new android.graphics.Picture();
-                icon.setBounds(0, 0, size, size);
-                icon.draw(picture.beginRecording(size, size));
-                picture.endRecording();
-                android.graphics.Bitmap hardware = android.graphics.Bitmap.createBitmap(picture,
-                        size, size, android.graphics.Bitmap.Config.HARDWARE);
-                android.graphics.Bitmap bitmap =
-                        hardware.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
-                hardware.recycle();
-                if (bitmap != null) {
-                    for (int y = 2; y < size / 2; y++) {
-                        if (android.graphics.Color.alpha(bitmap.getPixel(size / 2, y)) == 0xff) {
-                            color = bitmap.getPixel(size / 2, y + 2) | 0xff000000;
-                            break;
-                        }
-                    }
-                    bitmap.recycle();
-                }
-            } catch (RuntimeException e) {
-                Log.w(TAG, "Launch preview: icon colour unavailable", e);
-            } finally {
-                icon.setBounds(bounds);
-            }
-            return color;
-        }
-
-        void start() {
-            layout(0, 0, root.getWidth(), root.getHeight());
-            root.getOverlay().add(this);
-            source.setAlpha(0f);
-            postDelayed(timeout, 5000);
-            invalidate();
-            postOnAnimation(this);
-        }
-
-        long elapsed() { return Math.max(0, android.os.SystemClock.uptimeMillis() - started); }
-
-        @Override
-        public void run() {
-            if (removed) return;
-            if (mLauncher.isDestroyed() || !root.isAttachedToWindow()) {
-                remove();
-                return;
-            }
-            invalidate();
-            // Hold a still logo, without redrawing continuously, if WM takes longer.
-            if (elapsed() < mLaunchDuration) postOnAnimation(this);
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            if (removed) return;
-            float progress = Utilities.boundToRange((float) elapsed() / mLaunchDuration, 0, 1);
-            float t = mOpeningInterpolator.getInterpolation(progress);
-            cosOpenRect(iconBounds, 0, 0, targetBounds, t, frame);
-            float radius = cosOpenRadius(iconBounds, t);
-            fill.setAlpha(Math.round(255 * Math.min(1f, progress * 8f)));
-            canvas.drawRoundRect(frame, radius, radius, fill);
-            float cx = frame.centerX();
-            float cy = frame.centerY();
-            float size = Math.min(Math.min(frame.width(), frame.height()),
-                    iconBounds.width() * 2f);
-            drawableBounds.set(logo.getBounds());
-            logo.setBounds(Math.round(cx - size / 2), Math.round(cy - size / 2),
-                    Math.round(cx + size / 2), Math.round(cy + size / 2));
-            logo.draw(canvas);
-            logo.setBounds(drawableBounds);
-        }
-
-        boolean matchesWindow(AnimatedSurface[] surfaces) {
-            Rect actual = getWindowTargetBounds(surfaces, 0);
-            for (AnimatedSurface surface : surfaces) {
-                if (!AnimatedSurfaceUtils.isOpening(surface)) continue;
-                if (shouldCropToInset(surface)) {
-                    actual.bottom = Math.min(actual.bottom,
-                            mSystemUiProxy.getHomeVisibilityState().getNavbarInsetPosition());
-                }
-                break;
-            }
-            // Let the normal transition handle an unexpected/letterboxed target; do not seek
-            // a real window using a preview that was drawn in a different coordinate space.
-            return actual.equals(predictedScreenBounds);
-        }
-
-        void handOff() {
-            if (removed || handedOff) return;
-            handedOff = true;
-            removeCallbacks(timeout);
-            source.setAlpha(originalAlpha);
-            // Allow the first surface transaction to reach RenderThread before fading the logo.
-            postOnAnimation(() -> {
-                if (!removed) animate().alpha(0f).setDuration(64).withEndAction(this::remove).start();
-            });
-        }
-
-        void remove() {
-            if (removed) return;
-            removed = true;
-            removeCallbacks(this);
-            removeCallbacks(timeout);
-            animate().cancel();
-            root.getOverlay().remove(this);
-            if (source.getAlpha() == 0f) source.setAlpha(originalAlpha);
-            if (mImmediatePreview == this) mImmediatePreview = null;
-        }
-    }
-
     private final Interpolator mOpeningXInterpolator;
     private final Interpolator mOpeningInterpolator;
     private final Interpolator mOpeningRadiusInterpolator;
@@ -602,10 +404,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
     private final Interpolator mIconAlphaInterpolator;
     private final boolean mCosLaunch;
     private final long mLaunchDuration;
-    // How far the immediate launch preview had run when the app window arrived. Effects the
-    // preview does not draw (home blur, dim, zoom) start from here instead of jumping ahead.
-    private long mPreviewJoinMs;
     private final Interpolator mBlurInterpolator;
+    private final Interpolator mCosRadiusInterpolator;
 
     private final SystemUiProxy mSystemUiProxy;
 
@@ -678,9 +478,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 mLaunchDuration);
         mOpeningRadiusInterpolator = mOpeningInterpolator;
         mContentScaleInterpolator = new SpringInterpolator(400, 1, CONTENT_SCALE_DURATION);
-        mIconAlphaInterpolator = cos ? LINEAR : new SpringInterpolator(4000, 1,
-                APP_LAUNCH_ALPHA_DURATION);
-        mBlurInterpolator = cos ? mOpeningInterpolator
+        mIconAlphaInterpolator = new SpringInterpolator(4000, 1, APP_LAUNCH_ALPHA_DURATION);
+        mCosRadiusInterpolator = new SpringInterpolator(400, 1, mLaunchDuration);
+        mBlurInterpolator = cos ? new SpringInterpolator(300, 1, mLaunchDuration)
                 : new SpringInterpolator(400, 1, (long) (APP_LAUNCH_DURATION * 0.75f));
         mLatencyTracker = LatencyTracker.getInstance(launcher);
 
@@ -692,7 +492,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
     @Override
     public void onDeviceProfileChanged(DeviceProfile dp) {
-        cancelImmediateAppLaunch();
         mDeviceProfile = dp;
     }
 
@@ -746,9 +545,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
     public ActivityOptionsWrapper getActivityLaunchOptions(View v, ItemInfo itemInfo) {
         boolean fromRecents = isLaunchingFromRecents(v, null /* targets */);
         RunnableList onEndCallback = new RunnableList();
-        LaunchPreview preview = mImmediatePreview != null && mImmediatePreview.source == v
-                ? mImmediatePreview : null;
-        if (preview != null) onEndCallback.add(preview::remove);
 
         // Handle the case where an already visible task is launched which results in no transition
         TaskRestartedDuringLaunchListener restartedListener =
@@ -959,7 +755,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             // Delay animation by a frame to avoid jank.
             Pair<AnimatorSet, Runnable> launcherContentAnimator =
                     getLauncherContentAnimator(true /* isAppOpening */,
-                            startDelay + (int) mPreviewJoinMs, false);
+                            startDelay, false);
             anim.play(launcherContentAnimator.first);
             anim.addListener(new AnimatorListenerAdapter() {
                 @Override
@@ -985,16 +781,45 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
     /** The rect an opening app fills, growing from its icon (offset by dx, dy) to the target. */
     private static void cosOpenRect(RectF icon, float dx, float dy, Rect target, float t,
             RectF out) {
-        out.set(Utilities.mapRange(t, icon.left + dx, target.left),
-                Utilities.mapRange(t, icon.top + dy, target.top),
-                Utilities.mapRange(t, icon.right + dx, target.right),
-                Utilities.mapRange(t, icon.bottom + dy, target.bottom));
+        // OxygenOS springs the size and the shape, not the edges. The rect hangs from the same
+        // fraction of its height as the icon sits down the screen, up to its middle.
+        boolean tall = target.height() >= target.width();
+        float iconWidth = Math.max(1f, icon.width());
+        float iconHeight = Math.max(1f, icon.height());
+        float width;
+        float height;
+        if (tall) {
+            width = Utilities.mapRange(t, iconWidth, target.width());
+            height = width * Utilities.mapRange(t, iconHeight / iconWidth,
+                    (float) target.height() / Math.max(1, target.width()));
+        } else {
+            height = Utilities.mapRange(t, iconHeight, target.height());
+            width = height * Utilities.mapRange(t, iconWidth / iconHeight,
+                    (float) target.width() / Math.max(1, target.height()));
+        }
+        float anchor = 0.5f * Utilities.boundToRange(
+                (icon.top + dy - target.top) / Math.max(1f, target.height()), 0f, 1f);
+        float centerX = Utilities.mapRange(t, icon.centerX() + dx, target.exactCenterX());
+        float top = Utilities.mapRange(t, icon.top + dy + anchor * icon.height(),
+                target.top + anchor * target.height()) - anchor * height;
+        out.set(centerX - width / 2, top, centerX + width / 2, top + height);
     }
 
-    /** The on-screen corner radius of that rect: round like the icon, then the window's. */
-    private float cosOpenRadius(RectF icon, float t) {
-        return Utilities.mapRange(t, Math.min(icon.width(), icon.height()) / 2f,
-                getWindowCornerRadius(mLauncher));
+    /**
+     * The corner radius of that rect at the given width, round like the icon, then the window's.
+     * The corners have their own spring and change in proportion to the window, not on screen.
+     */
+    private float cosOpenRadius(Rect target, float progress, float width) {
+        float window = getWindowCornerRadius(mLauncher) / Math.max(1, target.width());
+        return width * Utilities.mapRange(mCosRadiusInterpolator.getInterpolation(progress),
+                iconCornerFraction(mLauncher), window);
+    }
+
+    /** Corner radius of the home screen's icons as a fraction of their width. */
+    public static float iconCornerFraction(android.content.Context context) {
+        // Shapes made of a path are close to OxygenOS's own rounded square.
+        return ThemeManager.INSTANCE.get(context).getIconShape()
+                instanceof ShapeDelegate.RoundedSquare square ? square.getRadiusRatio() / 2f : 0.3f;
     }
 
     /**
@@ -1278,7 +1103,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
         final SurfaceControl scrimLayer = addScrimLayer(surfaceApplier, openingSurfaces);
         final float scrimAlpha = getScrimAlpha();
-        final long joinMs = mPreviewJoinMs;
 
         AnimatorSet animatorSet = new AnimatorSet();
         ValueAnimator appAnimator = ValueAnimator.ofFloat(0, 1);
@@ -1344,13 +1168,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
             FloatProp mIconScaleToFitScreen = new FloatProp(prop.initialAppIconScale,
                     prop.finalAppIconScale);
-            // The icon hands over to the window quickly, on OxygenOS's stiff alpha spring.
             FloatProp mIconAlpha = new FloatProp(prop.iconAlphaStart, 0f,
-                    mCosLaunch
-                            ? clampToDuration(mIconAlphaInterpolator, 0,
-                                    COS_LAUNCH_ALPHA_DURATION, mLaunchDuration)
-                            : clampToDuration(mIconAlphaInterpolator, APP_LAUNCH_ALPHA_START_DELAY,
-                                    APP_LAUNCH_ALPHA_DURATION, mLaunchDuration));
+                    clampToDuration(mIconAlphaInterpolator, APP_LAUNCH_ALPHA_START_DELAY,
+                            APP_LAUNCH_ALPHA_DURATION, mLaunchDuration));
 
             FloatProp mWindowRadius =
                     new FloatProp(initialWindowRadius, getWindowCornerRadius(mLauncher),
@@ -1459,25 +1279,30 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 floatingIconBounds.right += offsetX;
                 floatingIconBounds.bottom += offsetY;
 
+                float iconAlpha = mIconAlpha.value;
+                float windowAlpha = 1f - iconAlpha;
                 float windowRadius = mWindowRadius.value;
                 float iconRadius = mWindowRadius.value * scale;
                 if (mCosLaunch && rotationChange == 0) {
                     // OxygenOS shows the whole app shrunk to the width of a rect that grows
-                    // out of the icon, cut off at the bottom, instead of a centre crop.
+                    // out of the icon, cut off at the bottom, instead of a centre crop. In
+                    // landscape it is shrunk to the height and cut off at the side.
                     cosOpenRect(launcherIconBounds, dragLayerBounds[0], dragLayerBounds[1],
                             windowTargetBounds, mCosProgress.value, tmpRectF);
-                    scale = tmpRectF.width() / windowTargetBounds.width();
+                    scale = Math.max(tmpRectF.width() / windowTargetBounds.width(),
+                            tmpRectF.height() / windowTargetBounds.height());
                     crop.set(windowTargetBounds.left, windowTargetBounds.top,
-                            windowTargetBounds.right, windowTargetBounds.top + Math.min(
-                                    windowTargetBounds.height(),
+                            windowTargetBounds.left + Math.min(windowTargetBounds.width(),
+                                    Math.round(tmpRectF.width() / scale)),
+                            windowTargetBounds.top + Math.min(windowTargetBounds.height(),
                                     Math.round(tmpRectF.height() / scale)));
                     windowTransX0 = tmpRectF.left - crop.left * scale;
                     windowTransY0 = tmpRectF.top - crop.top * scale;
-                    // Keep the corners in proportion while the window is small, or it reads as
-                    // an oval rather than a rounded window.
-                    iconRadius = Math.min(cosOpenRadius(launcherIconBounds, mCosProgress.value),
-                            0.25f * Math.min(tmpRectF.width(), tmpRectF.height()));
+                    iconRadius = cosOpenRadius(windowTargetBounds, percent, tmpRectF.width());
                     windowRadius = iconRadius / scale;
+                    windowAlpha = Utilities.boundToRange(
+                            mCosProgress.value / COS_LAUNCH_FADE_END, 0f, 1f);
+                    iconAlpha = windowAlpha < 1f ? 1f : 0f;
                     floatingIconBounds.set(tmpRectF);
                     floatingIconBounds.offset(-dragLayerBounds[0], -dragLayerBounds[1]);
                 }
@@ -1512,11 +1337,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                             matrix.postTranslate(windowTransX0, windowTransY0);
                         }
 
-                        floatingView.update(mIconAlpha.value, floatingIconBounds, percent, 0f,
+                        floatingView.update(iconAlpha, floatingIconBounds, percent, 0f,
                                 iconRadius, true /* isOpening */);
                         builder.setMatrix(matrix)
                                 .setWindowCrop(crop)
-                                .setAlpha(1f - mIconAlpha.value)
+                                .setAlpha(windowAlpha)
                                 .setCornerRadius(windowRadius)
                                 .setShadowRadius(mShadowRadius.value);
                     } else if (AnimatedSurfaceUtils.isClosing(surface)) {
@@ -1558,16 +1383,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
                 if (mIsAppLaunchBlurEnabled && scrimLayer != null && scrimLayer.isValid()) {
                     SurfaceProperties builder = transaction.forSurface(scrimLayer);
-                    float blur = mBlurRadius.value;
-                    float dim = mBlurScrimAlpha.value;
-                    if (joinMs > 0) {
-                        float t = mBlurInterpolator.getInterpolation(Utilities.boundToRange(
-                                (percent * mLaunchDuration - joinMs) / mLaunchDuration, 0, 1));
-                        blur = mMaxBlurRadius * t;
-                        dim = scrimAlpha * t;
-                    }
-                    builder.setAlpha(dim);
-                    builder.setBackgroundBlurRadius((int) blur);
+                    builder.setAlpha(mBlurScrimAlpha.value);
+                    builder.setBackgroundBlurRadius((int) mBlurRadius.value);
                 }
 
                 surfaceApplier.scheduleApply(transaction);
@@ -1583,7 +1400,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         } else if (Utilities.blurBackgroundAtAppLaunch(mLauncher.getApplicationContext())) {
              Animator background =
                      getBackgroundAnimator(scrimLayer != null && scrimLayer.isValid());
-             background.setStartDelay(mPreviewJoinMs);
              animatorSet.playTogether(appAnimator, background);
         } else {
             animatorSet.play(appAnimator);
@@ -1995,7 +1811,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
     }
 
     public void onActivityDestroyed() {
-        cancelImmediateAppLaunch();
         mCleanupTask.executeAllAndDestroy();
         unregisterRemoteAnimations();
         unregisterRemoteTransitions();
@@ -2189,8 +2004,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             }
         }
 
+        final IslandFlight island = IslandFlight.create(mLauncher, runningTaskTarget);
         // Get floating view and target rect.
-        if (launcherView instanceof LauncherAppWidgetHostView) {
+        if (island != null) {
+            targetRect = island.getTargetRect();
+        } else if (launcherView instanceof LauncherAppWidgetHostView) {
             Size windowSize = new Size(mDeviceProfile.getDeviceProperties().getWidthPx(),
                     mDeviceProfile.getDeviceProperties().getHeightPx());
             int fallbackBackgroundColor =
@@ -2217,9 +2035,26 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 : new DefaultSpringConfig(
                         mLauncher, mDeviceProfile, closingWindowStartRectF, targetRect));
 
+        anim.setCosMotion(RectFSpringAnim.CosMotion.BACK);
+
         // Hook up floating views to the closing window animators.
         // note the coordinate of closingWindowStartRect is based on launcher
-        if (floatingIconView != null) {
+        if (island != null) {
+            island.setAnimation(anim);
+            final float endRadius = island.getEndRadius(targetRect);
+            anim.addOnUpdateListener(new SpringAnimRunner(targets, targetRect,
+                    closingWindowStartRectF, mLauncher, startWindowCornerRadius) {
+                @Override
+                public float getCornerRadius(float progress) {
+                    return anim.getCosRadius(startWindowCornerRadius, endRadius);
+                }
+
+                @Override
+                public float getWindowAlpha(float progress) {
+                    return island.getWindowAlpha(progress);
+                }
+            });
+        } else if (floatingIconView != null) {
             anim.addAnimatorListener(floatingIconView);
             floatingIconView.setOnTargetChangeListener(anim::onTargetPositionChanged);
             floatingIconView.setFastFinishRunnable(anim::end);
@@ -2237,7 +2072,18 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                     closingWindowStartRectF, mLauncher, startWindowCornerRadius,
                     CLOSE_WINDOW_FADE_END, CLOSE_WINDOW_FADE_START) {
                 @Override
+                public float getWindowAlpha(float progress) {
+                    return anim.isCos() ? anim.getCosWindowAlpha()
+                            : super.getWindowAlpha(progress);
+                }
+
+                @Override
                 public float getCornerRadius(float progress) {
+                    if (anim.isCos()) {
+                        return anim.getCosRadius(startWindowCornerRadius, customEndRadius >= 0f
+                                ? customEndRadius
+                                : iconCornerFraction(mLauncher) * anim.getTargetRect().width());
+                    }
                     if (customEndRadius >= 0f) {
                         return startWindowCornerRadius
                                 + progress * (customEndRadius - startWindowCornerRadius);
@@ -2247,8 +2093,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
                 @Override
                 public void onUpdate(RectF currentRectF, float progress) {
-                    float iconAlpha = Interpolators.clampToProgress(
-                            progress, CLOSE_ICON_FADE_START, CLOSE_ICON_FADE_END);
+                    float iconAlpha = anim.isCos() ? (getWindowAlpha(progress) < 1f ? 1f : 0f)
+                            : Interpolators.clampToProgress(
+                                    progress, CLOSE_ICON_FADE_START, CLOSE_ICON_FADE_END);
                     finalFloatingIconView.update(iconAlpha, currentRectF, progress,
                             windowAlphaThreshold, getCornerRadius(progress), false);
 
@@ -2317,7 +2164,20 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             anim.addOnUpdateListener(new SpringAnimRunner(
                     targets, targetRect, closingWindowStartRectF,
                     mLauncher,
-                    startWindowCornerRadius));
+                    startWindowCornerRadius) {
+                @Override
+                public float getWindowAlpha(float progress) {
+                    return anim.isCos() ? 1f - mapBoundToRange(progress, 0f, 0.85f, 0f, 1f,
+                            ACCELERATE_1_5) : super.getWindowAlpha(progress);
+                }
+
+                @Override
+                public float getCornerRadius(float progress) {
+                    return anim.isCos() ? anim.getCosRadius(startWindowCornerRadius,
+                            iconCornerFraction(mLauncher) * anim.getTargetRect().width())
+                            : super.getCornerRadius(progress);
+                }
+            });
         }
 
         // Use a fixed velocity to start the animation.
@@ -2510,7 +2370,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 AnimatedSurface.Mode.OPENING);
 
         boolean playFallBackAnimation = (launcherView == null
-                && launcherIsForceInvisibleOrOpening)
+                && launcherIsForceInvisibleOrOpening
+                && !mCosLaunch)
                 || mLauncher.getWorkspace().isOverlayShown()
                 || shouldPlayFallbackClosingAnimation(appTargets);
 
@@ -2537,8 +2398,10 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 skipAllAppsScale = true;
             } else {
                 anim.play(
-                        new ScalingWorkspaceRevealAnim(mLauncher, rectFSpringAnim,
-                                rectFSpringAnim.getTargetRect(),
+                        new ScalingWorkspaceRevealAnim(mLauncher,
+                                rectFSpringAnim.isIslandFlight() ? null : rectFSpringAnim,
+                                rectFSpringAnim.isIslandFlight() ? null
+                                        : rectFSpringAnim.getTargetRect(),
                                 false /* playAlphaReveal */,
                                 Utilities.blurBackgroundAtAppLaunch(
                                         mLauncher.getApplicationContext()) /* playBlur */,
@@ -2708,13 +2571,10 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
         private final View mV;
         private final RunnableList mOnEndCallback;
-        private final LaunchPreview mPreview;
 
         AppLaunchAnimationRunner(View v, RunnableList onEndCallback) {
             mV = v;
             mOnEndCallback = onEndCallback;
-            mPreview = mImmediatePreview != null && mImmediatePreview.source == v
-                    ? mImmediatePreview : null;
         }
 
         @Override
@@ -2734,14 +2594,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             final boolean launchingFromWidget = mV instanceof LauncherAppWidgetHostView;
             final boolean launchingFromRecents = isLaunchingFromRecents(mV, appSurfaces);
             final boolean skipFirstFrame;
-            boolean continuePreview = mPreview != null && !mPreview.removed
-                    && !launchingFromWidget && !launchingFromRecents
-                    && getRotationChange(appSurfaces) == 0
-                    && !areAllSurfacesTranslucent(appSurfaces)
-                    && mPreview.matchesWindow(appSurfaces);
-            if (mPreview != null && !continuePreview) mPreview.remove();
-            final long joinMs = continuePreview ? mPreview.elapsed() : 0;
-            mPreviewJoinMs = joinMs;
             if (launchingFromWidget) {
                 composeWidgetLaunchAnimator(anim, (LauncherAppWidgetHostView) mV, appSurfaces,
                         wallpaperSurfaces, nonAppSurfaces, launcherClosing);
@@ -2757,7 +2609,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 addCujInstrumentation(anim, Cuj.CUJ_LAUNCHER_APP_LAUNCH_FROM_ICON);
                 skipFirstFrame = mCosLaunch;
             }
-            mPreviewJoinMs = 0;
 
             if (launcherClosing) {
                 anim.addListener(mForceInvisibleListener);
@@ -2781,12 +2632,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
             result.setAnimation(anim, mLauncher, mOnEndCallback::executeAllAndDestroy,
                     skipFirstFrame);
-            if (continuePreview && anim.isStarted()) {
-                // Start at the preview's current time, rather than replaying from the icon.
-                anim.setCurrentPlayTime(Math.min(joinMs,
-                        Math.max(0, anim.getTotalDuration() - 1)));
-                mPreview.handOff();
-            }
             // If app launch animation is started and TaskbarAsyncAnimator is returned (meaning
             // taskbar stash animation will be played on taskbar's ui thread), launcher needs to
             // explicitly trigger taskbar stash animation from main thread.
