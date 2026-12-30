@@ -423,6 +423,7 @@ public interface ActivityContext extends SavedStateRegistryOwner {
             }
             return options.onEndCallback;
         } catch (PendingIntent.CanceledException e) {
+            options.onEndCallback.executeAllAndDestroy();
             Toast.makeText(v.getContext(),
                     v.getContext().getResources().getText(R.string.shortcut_not_available),
                     Toast.LENGTH_SHORT).show();
@@ -484,6 +485,7 @@ public interface ActivityContext extends SavedStateRegistryOwner {
             }
             return options.onEndCallback;
         } catch (NullPointerException | ActivityNotFoundException | SecurityException e) {
+            options.onEndCallback.executeAllAndDestroy();
             Toast.makeText(context, R.string.activity_not_found, Toast.LENGTH_SHORT).show();
             Log.e(TAG, "Unable to launch. tag=" + item + " intent=" + intent, e);
         }

@@ -40,6 +40,7 @@ import com.android.launcher3.Utilities.isDarkTheme
 import com.android.launcher3.anim.SpringAnimationBuilder
 import com.android.launcher3.apppairs.AppPairIcon
 import com.android.launcher3.folder.ClippedFolderIconLayoutRule.MAX_NUM_ITEMS_IN_PREVIEW
+import com.android.launcher3.util.LauncherMotion
 import com.android.launcher3.util.MultiPropertyFactory
 import com.android.launcher3.util.MultiPropertyFactory.*
 import com.android.launcher3.util.Themes
@@ -113,7 +114,7 @@ class FolderSpringAnimatorSet(val animatorSet: AnimatorSet) {
         ) {
             val animatorBuilder =
                 SpringAnimationBuilder(context)
-                    .setStiffness(stiffness)
+                    .setStiffness(stiffness * (LauncherMotion.get(context).folderStiffness / 100f))
                     .setDampingRatio(damping)
                     .setStartValue(if (isOpening) startValue else endValue)
                     .setEndValue(if (isOpening) endValue else startValue)

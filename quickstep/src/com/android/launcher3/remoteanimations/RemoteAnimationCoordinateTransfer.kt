@@ -74,26 +74,22 @@ class RemoteAnimationCoordinateTransfer(private val activity: ActivityContext) {
         val profile = activity.deviceProfile.deviceProperties
         val rotation = profile.rotationHint
         val widthPx = profile.widthPx
-        val heightPx = profile.widthPx
+        val heightPx = profile.heightPx
 
+        if (taskRotation !in Surface.ROTATION_0..Surface.ROTATION_270 ||
+            rotation !in Surface.ROTATION_0..Surface.ROTATION_270
+        ) {
+            resultRect.set(currentRect)
+            return
+        }
         val rotationDelta =
             if (toLauncher) RotationUtils.deltaRotation(taskRotation, rotation)
             else RotationUtils.deltaRotation(rotation, taskRotation)
         if (rotationDelta != Surface.ROTATION_0) {
-            // Get original display size when task is on top but with different rotation
-            val parentWidth: Int
-            val parentHeight: Int
-            if (
-                rotationDelta % 2 != 0 &&
-                    toLauncher &&
-                    (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180)
-            ) {
-                parentWidth = heightPx
-                parentHeight = widthPx
-            } else {
-                parentWidth = widthPx
-                parentHeight = heightPx
-            }
+            // rotateBounds takes the dimensions before rotation.
+            val swap = toLauncher && rotationDelta % 2 != 0
+            val parentWidth = if (swap) heightPx else widthPx
+            val parentHeight = if (swap) widthPx else heightPx
             currentRect.round(tmpResult)
             RotationUtils.rotateBounds(tmpResult, parentWidth, parentHeight, rotationDelta)
             resultRect.set(tmpResult)

@@ -34,10 +34,12 @@ import androidx.annotation.BinderThread;
 import androidx.annotation.Nullable;
 import androidx.annotation.UiThread;
 
+import com.android.quickstep.util.RectFSpringAnim;
 import com.android.systemui.animation.RemoteAnimationDelegate;
 import com.android.systemui.animation.RemoteAnimationRunnerCompat;
 
 import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * This class is needed to wrap any animation runner that is a part of the
@@ -65,6 +67,7 @@ public class LauncherAnimationRunner extends RemoteAnimationRunnerCompat {
     private final boolean mStartAtFrontOfQueue;
     private final WeakReference<RemoteAnimationFactory> mFactory;
 
+    private final AtomicInteger mGeneration = new AtomicInteger();
     private AnimationResult mAnimationResult;
 
     /**
@@ -86,7 +89,13 @@ public class LauncherAnimationRunner extends RemoteAnimationRunnerCompat {
             RemoteAnimationTarget[] wallpaperTargets,
             RemoteAnimationTarget[] nonAppTargets,
             Runnable runnable) {
+        // A merge can return the leashes to Shell before the queued start reaches the UI.
+        int generation = mGeneration.incrementAndGet();
         Runnable r = () -> {
+            if (generation != mGeneration.get()) {
+                UI_HELPER_EXECUTOR.execute(runnable);
+                return;
+            }
             finishExistingAnimation();
             mAnimationResult = new AnimationResult(() -> mAnimationResult = null, runnable);
             getFactory().onAnimationStart(transit, appTargets, wallpaperTargets, nonAppTargets,
@@ -118,7 +127,9 @@ public class LauncherAnimationRunner extends RemoteAnimationRunnerCompat {
     @BinderThread
     @Override
     public void onAnimationCancelled() {
+        int generation = mGeneration.incrementAndGet();
         postAsyncCallback(mHandler, () -> {
+            if (generation != mGeneration.get()) return;
             finishExistingAnimation();
             getFactory().onAnimationCancelled();
         });
@@ -135,6 +146,7 @@ public class LauncherAnimationRunner extends RemoteAnimationRunnerCompat {
 
         private Runnable mOnCompleteCallback;
         private AnimatorSet mAnimation;
+        private RectFSpringAnim mWindowSpring;
         private boolean mFinished = false;
         private boolean mInitialized = false;
 
@@ -154,6 +166,10 @@ public class LauncherAnimationRunner extends RemoteAnimationRunnerCompat {
                 if (animation != null) {
                     animation.cancel();
                 }
+                if (mWindowSpring != null) {
+                    mWindowSpring.cancel();
+                    mWindowSpring = null;
+                }
                 mSyncFinishRunnable.run();
                 UI_HELPER_EXECUTOR.execute(() -> {
                     mASyncFinishRunnable.run();
@@ -162,6 +178,25 @@ public class LauncherAnimationRunner extends RemoteAnimationRunnerCompat {
                     }
                 });
             }
+        }
+
+        /** The window spring runs independently of the workspace AnimatorSet. */
+        @UiThread
+        public void setAnimation(AnimatorSet animation, Context context,
+                @Nullable RectFSpringAnim windowSpring) {
+            if (windowSpring != null) {
+                mWindowSpring = windowSpring;
+                windowSpring.addAnimatorListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        mWindowSpring = null;
+                        if (mAnimation == null) {
+                            finish();
+                        }
+                    }
+                });
+            }
+            setAnimation(animation, context);
         }
 
         @UiThread
@@ -197,7 +232,9 @@ public class LauncherAnimationRunner extends RemoteAnimationRunnerCompat {
                     @Override
                     public void onAnimationEnd(Animator animation) {
                         mAnimation = null;
-                        finish();
+                        if (mWindowSpring == null) {
+                            finish();
+                        }
                     }
                 });
                 mAnimation = animation;
@@ -218,7 +255,7 @@ public class LauncherAnimationRunner extends RemoteAnimationRunnerCompat {
          */
         @Override
         public void onAnimationFinished() {
-            mASyncFinishRunnable.run();
+            MAIN_EXECUTOR.execute(this::finish);
         }
     }
 

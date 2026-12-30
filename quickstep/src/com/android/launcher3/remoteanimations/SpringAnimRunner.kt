@@ -49,6 +49,7 @@ constructor(
     private val alphaStartProgress: Float = ALPHA_START_PROGRESS,
 ) : OnUpdateListener {
 
+    private var cancelled = false
     private val matrix = Matrix()
     private val tmpPos = Point()
     private val currentAnimTargetRectF = RectF()
@@ -90,8 +91,12 @@ constructor(
     open fun getCornerRadius(progress: Float): Float =
         Utilities.mapRange(progress, startRadius, endRadius)
 
+    override fun onCancel() {
+        cancelled = true
+    }
+
     override fun onUpdate(currentRectF: RectF, progress: Float) {
-        appTargets ?: return
+        if (cancelled || appTargets == null) return
         val transaction = SurfaceTransaction()
         for (i in appTargets.indices.reversed()) {
             val target = appTargets[i]

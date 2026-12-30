@@ -52,8 +52,10 @@ import com.android.launcher3.states.StateAnimationConfig.SKIP_DEPTH_CONTROLLER
 import com.android.launcher3.states.StateAnimationConfig.SKIP_OVERVIEW
 import com.android.launcher3.states.StateAnimationConfig.SKIP_SCRIM
 import com.android.launcher3.uioverrides.QuickstepLauncher
+import com.android.launcher3.util.LauncherMotion
 import com.android.quickstep.views.RecentsView
 import kotlin.math.exp
+import kotlin.math.roundToLong
 
 const val TAG = "ScalingWorkspaceRevealAnim"
 
@@ -111,7 +113,14 @@ constructor(
     }
 
     private val cos = QuickstepTransitionManager.cosExperience(launcher)
-    private val duration = if (cos) COS_SCALE_DURATION_MS else SCALE_DURATION_MS
+    private val speed =
+        if (cos) {
+            LauncherMotion.get(launcher).let { it.closeSpeed / 100.0 * if (it.ios) 1.3 else 1.0 }
+        } else {
+            1.0
+        }
+    private val duration =
+        if (cos) (COS_SCALE_DURATION_MS / speed).roundToLong() else SCALE_DURATION_MS
     private val animation = PendingAnimation(duration)
     private var blurLayer: SurfaceControl? = null
     private var wallpaperZoomAnimation: Animator? = null
@@ -236,7 +245,7 @@ constructor(
                     wallpaperZoomAnimation = depthController?.animateWallpaperDepth(
                         LauncherState.BACKGROUND_APP.getDepth(launcher),
                         LauncherState.NORMAL.getDepth(launcher),
-                        900L,
+                        (900L / speed).roundToLong(),
                         Interpolator { progress ->
                             val wt = 7f * 0.9f
                             val end = 1 - (1 + wt) * exp(-wt)

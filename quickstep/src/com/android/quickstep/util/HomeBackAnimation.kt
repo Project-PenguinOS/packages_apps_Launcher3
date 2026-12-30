@@ -35,7 +35,6 @@ import com.android.launcher3.anim.AnimatorPlaybackController
 import com.android.launcher3.states.StateAnimationConfig
 import com.android.launcher3.uioverrides.QuickstepLauncher
 import com.android.quickstep.cos.IslandFlight
-import com.android.quickstep.views.RecentsView
 import com.android.quickstep.RemoteAnimationTargets
 
 /** Adapts the swipe-home flight to the position already reached by a predictive-back preview. */
@@ -66,7 +65,8 @@ class HomeBackAnimation(
         check(homeToWindow.invert(inverse))
         inverse.mapRect(it)
     }
-    private val targetRect = island?.targetRect ?: icon?.targetRect ?: defaultTargetRect()
+    private val targetRect =
+        island?.targetRect ?: icon?.targetRect ?: HomeWindowAnimation.defaultTargetRect(dp)
     private val spring = HomeWindowAnimation.createSpring(
         launcher, dp, startRect, targetRect, icon?.isInHotseat == true, false,
     ).also { it.setCosMotion(RectFSpringAnim.CosMotion.BACK) }
@@ -170,21 +170,6 @@ class HomeBackAnimation(
             SurfaceControl.Transaction().use { it.remove(previewScrim).apply() }
         }
         previewScrim?.release()
-    }
-
-    private fun defaultTargetRect(): RectF {
-        val orientation = launcher
-            .getOverviewPanel<RecentsView<QuickstepLauncher, LauncherState>>()
-            .pagedOrientationHandler
-        val properties = dp.deviceProperties
-        val halfIcon = dp.workspaceProfile.iconSizePx / 2
-        val x = orientation.getPrimaryValue(
-            properties.availableWidthPx, properties.availableHeightPx,
-        ) / 2f
-        val y = orientation.getSecondaryValue(
-            properties.availableWidthPx, properties.availableHeightPx,
-        ).toFloat() - dp.hotseatProfile.barSizePx
-        return RectF(x - halfIcon, y - halfIcon, x + halfIcon, y + halfIcon)
     }
 
     private fun ownerToWindowMatrix(target: RemoteAnimationTarget): Matrix {

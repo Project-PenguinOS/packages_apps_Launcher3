@@ -97,6 +97,7 @@ import android.os.RemoteException;
 import android.os.SystemProperties;
 import android.os.UserHandle;
 import android.provider.Settings;
+import android.util.ArrayMap;
 import android.util.FloatProperty;
 import android.util.Log;
 import android.util.Pair;
@@ -146,9 +147,9 @@ import com.android.launcher3.remoteanimations.SpringAnimRunner;
 import com.android.launcher3.remoteanimations.StartingWindowListener;
 import com.android.launcher3.remotetransitions.IRemoteTransitionEx;
 import com.android.launcher3.taskbar.TaskbarInteractor;
-import com.android.launcher3.touch.PagedOrientationHandler;
 import com.android.launcher3.uioverrides.QuickstepLauncher;
 import com.android.launcher3.util.ActivityOptionsWrapper;
+import com.android.launcher3.util.LauncherMotion;
 import com.android.launcher3.util.RunnableList;
 import com.android.launcher3.util.StableViewInfo;
 import com.android.launcher3.util.TaskbarAsyncAnimator;
@@ -165,6 +166,7 @@ import com.android.quickstep.util.AlreadyStartedBackAnimState;
 import com.android.quickstep.util.AnimatorBackState;
 import com.android.quickstep.util.BackAnimState;
 import com.android.quickstep.util.CrossDisplayMoveTransition;
+import com.android.quickstep.util.HomeWindowAnimation;
 import com.android.quickstep.util.MultiValueUpdateListener;
 import com.android.quickstep.util.RectFSpringAnim;
 import com.android.quickstep.util.RectFSpringAnim.DefaultSpringConfig;
@@ -216,8 +218,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
     private static final long APP_LAUNCH_ALPHA_DURATION = 100;
     private static final long APP_LAUNCH_ALPHA_START_DELAY = 20;
-    // The window covers its icon by this point of a launch, before the icon looks blown up.
-    private static final float COS_LAUNCH_FADE_END = 0.1f;
     // ColorOS 17 zooms the wallpaper in over half a second, half way at 85 ms.
     private static final long COS_LAUNCH_DEPTH_DURATION = 500;
     // OxygenOS 16 grows the window out of its icon on one spring of stiffness 420 and damping
@@ -258,17 +258,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
     private static final float MAX_SCRIM_ALPHA_DARK = 0.8f;
     private static final float MAX_SCRIM_ALPHA_LIGHT = 0.2f;
 
-    /**
-     * Damped-harmonic-oscillator interpolator for a subtle OEM-style spring bounce.
-     */
-    /**
-     * A spring of the given stiffness and damping ratio played over a fixed duration, so it can
-     * drive time based animators the way OxygenOS drives its app transitions. Values reach 1 at
-     * the end rather than asymptotically.
-     */
     public static boolean cosExperience(android.content.Context context) {
-        // ColorOS app motion is on unless turned off.
-        return cosFeature(context, "penguin_cos_app_motion", true);
+        return LauncherMotion.get(context).apps;
     }
 
     public static boolean cosFeature(android.content.Context context, String key) {
@@ -287,15 +278,17 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
     public static final int COS_RECENTS_LAUNCH_DURATION = 450;
 
     public static Interpolator cosRecentsInterpolator() {
-        return new SpringInterpolator(120, 0.82, COS_RECENTS_DURATION);
+        return new SpringInterpolator(120 * LauncherMotion.recentsScale(), 0.82,
+                COS_RECENTS_DURATION);
     }
 
     public static Interpolator cosRecentsLaunchInterpolator() {
-        return new SpringInterpolator(420, 1.12, COS_RECENTS_LAUNCH_DURATION);
+        return new SpringInterpolator(420 * LauncherMotion.recentsScale(), 1.12,
+                COS_RECENTS_LAUNCH_DURATION);
     }
 
     public static boolean cosRecents(android.content.Context context) {
-        return cosFeature(context, "penguin_cos_recents");
+        return LauncherMotion.get(context).recents;
     }
 
     private static final class SpringInterpolator implements Interpolator {
@@ -364,8 +357,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
     // Strong refs to runners which are cleared when the launcher activity is destroyed
     private RemoteAnimationFactory mWallpaperOpenRunner;
-    private RemoteAnimationFactory mAppLaunchRunner;
-    private IRemoteTransition mAppLaunchTransition;
+    // Shell may still be waiting for launch A's surfaces when launch B requests its options.
+    private final ArrayMap<RemoteAnimationFactory, IRemoteTransition> mPendingLaunches =
+            new ArrayMap<>();
 
     private RemoteAnimationFactory mWallpaperOpenTransitionRunner;
     private RemoteTransition mLauncherOpenTransition;
@@ -398,14 +392,15 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
     };
 
     private final Interpolator mOpeningXInterpolator;
-    private final Interpolator mOpeningInterpolator;
-    private final Interpolator mOpeningRadiusInterpolator;
+    private LauncherMotion mMotion;
+    private Interpolator mOpeningInterpolator;
+    private Interpolator mOpeningRadiusInterpolator;
     private final Interpolator mContentScaleInterpolator;
     private final Interpolator mIconAlphaInterpolator;
-    private final boolean mCosLaunch;
-    private final long mLaunchDuration;
-    private final Interpolator mBlurInterpolator;
-    private final Interpolator mCosRadiusInterpolator;
+    private boolean mCosLaunch;
+    private long mLaunchDuration;
+    private Interpolator mBlurInterpolator;
+    private Interpolator mCosRadiusInterpolator;
 
     private final SystemUiProxy mSystemUiProxy;
 
@@ -470,24 +465,36 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
         mOpeningXInterpolator = AnimationUtils.loadInterpolator(
                 launcher, R.interpolator.app_open_x);
-        // The window, its corners and the launch blur follow one spring.
-        boolean cos = cosExperience(launcher);
-        mCosLaunch = cos;
-        mLaunchDuration = cos ? COS_APP_LAUNCH_DURATION : APP_LAUNCH_DURATION;
-        mOpeningInterpolator = new SpringInterpolator(cos ? 420 : 400, cos ? 1.04 : 1,
-                mLaunchDuration);
-        mOpeningRadiusInterpolator = mOpeningInterpolator;
+        updateMotion();
         mContentScaleInterpolator = new SpringInterpolator(400, 1, CONTENT_SCALE_DURATION);
         mIconAlphaInterpolator = new SpringInterpolator(4000, 1, APP_LAUNCH_ALPHA_DURATION);
-        mCosRadiusInterpolator = new SpringInterpolator(400, 1, mLaunchDuration);
-        mBlurInterpolator = cos ? new SpringInterpolator(300, 1, mLaunchDuration)
-                : new SpringInterpolator(400, 1, (long) (APP_LAUNCH_DURATION * 0.75f));
         mLatencyTracker = LatencyTracker.getInstance(launcher);
 
         mMaxBlurRadius = res.getDimensionPixelSize(
                 R.dimen.max_depth_blur_radius_enhanced);
         mIsAppLaunchBlurEnabled = appLaunchBlur() && res.getBoolean(
                 com.android.internal.R.bool.config_enableAppLaunchBlur);
+    }
+
+    private void updateMotion() {
+        LauncherMotion motion = LauncherMotion.get(mLauncher);
+        if (mMotion == motion) return;
+        mMotion = motion;
+        mCosLaunch = motion.apps;
+        mLaunchDuration = mCosLaunch
+                ? Math.round(COS_APP_LAUNCH_DURATION * 100.0 / motion.openSpeed)
+                : APP_LAUNCH_DURATION;
+        // Keep the spring curve independent of playback speed.
+        mOpeningInterpolator = mCosLaunch
+                ? new SpringInterpolator((motion.ios ? 590 : 420) * motion.openStiffness / 100.0,
+                        motion.openDamping / (motion.ios ? 104.0 : 100.0), COS_APP_LAUNCH_DURATION)
+                : new SpringInterpolator(400, 1, APP_LAUNCH_DURATION);
+        mOpeningRadiusInterpolator = mOpeningInterpolator;
+        mCosRadiusInterpolator = new SpringInterpolator(
+                400 * Math.pow(motion.cornerSpeed / 100.0, 2), 1, COS_APP_LAUNCH_DURATION);
+        mBlurInterpolator = mCosLaunch
+                ? new SpringInterpolator(motion.ios ? 420 : 300, 1, COS_APP_LAUNCH_DURATION)
+                : new SpringInterpolator(400, 1, (long) (APP_LAUNCH_DURATION * 0.75f));
     }
 
     @Override
@@ -543,6 +550,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
      * targets are displayed.
      */
     public ActivityOptionsWrapper getActivityLaunchOptions(View v, ItemInfo itemInfo) {
+        updateMotion();
         boolean fromRecents = isLaunchingFromRecents(v, null /* targets */);
         RunnableList onEndCallback = new RunnableList();
 
@@ -559,12 +567,17 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             }
         });
 
-        RemoteAnimationRunnerCompat appLaunchRunner = createAppLaunchRunner(v, onEndCallback);
-        IRemoteTransition appLaunchRemoteTransition =
-                createAppLaunchRemoteTransition(
-                        appLaunchRunner, onEndCallback::executeAllAndDestroy);
+        RemoteAnimationFactory factory = createAppLaunchRunner(v, onEndCallback);
+        LauncherAnimationRunner appLaunchRunner =
+                new LauncherAnimationRunner(mHandler, factory, true /* startAtFrontOfQueue */);
+        IRemoteTransition transition = createAppLaunchRemoteTransition(
+                appLaunchRunner, onEndCallback::executeAllAndDestroy);
+        mPendingLaunches.put(factory, transition);
+        onEndCallback.add(() -> mPendingLaunches.remove(factory));
 
-        RemoteTransition remoteTransition = new RemoteTransition(appLaunchRemoteTransition,
+        RemoteTransition remoteTransition = new RemoteTransition(
+                transition instanceof RemoteTransitionPickerDelegate
+                        ? IRemoteTransitionEx.toWeakRef(transition) : transition,
                 mLauncher.getIApplicationThread(), "QuickstepLaunch");
 
         if (com.android.window.flags.Flags.crossDisplayTransitionV2()) {
@@ -614,12 +627,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         return new ActivityOptionsWrapper(options, onEndCallback);
     }
 
-    /**
-     * Selects the appropriate type of launch runner for the given view, builds it, and returns it.
-     * {@link QuickstepTransitionManager#mAppLaunchRunner} is updated as a by-product of this
-     * method.
-     */
-    private RemoteAnimationRunnerCompat createAppLaunchRunner(View v, RunnableList onEndCallback) {
+    private RemoteAnimationFactory createAppLaunchRunner(View v, RunnableList onEndCallback) {
         ItemInfo tag = (ItemInfo) v.getTag();
         ContainerAnimationRunner containerRunner = null;
         if (tag != null && tag.shouldUseBackgroundAnimation()) {
@@ -628,10 +636,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                     null /* windowState */);
         }
 
-        mAppLaunchRunner = containerRunner != null
+        return containerRunner != null
                 ? containerRunner : new AppLaunchAnimationRunner(v, onEndCallback);
-        return new LauncherAnimationRunner(
-                mHandler, mAppLaunchRunner, true /* startAtFrontOfQueue */);
     }
 
     /**
@@ -661,7 +667,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         }
 
         IRemoteTransition crossDisplayMoveTransition = new MoveDisplayChangeRunner(this);
-        mAppLaunchTransition = new RemoteTransitionPickerDelegate(
+        return new RemoteTransitionPickerDelegate(
                 (info) -> {
                     if (CrossDisplayMoveTransition.isCrossDisplayMove(info)) {
                         Log.d(TAG, "Handling launch as a cross display move transition");
@@ -677,7 +683,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                         return defaultAppLaunchTransition;
                     }
                 });
-        return IRemoteTransitionEx.toWeakRef(mAppLaunchTransition);
     }
 
     /**
@@ -809,9 +814,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
      * The corner radius of that rect at the given width, round like the icon, then the window's.
      * The corners have their own spring and change in proportion to the window, not on screen.
      */
-    private float cosOpenRadius(Rect target, float progress, float width) {
+    private float cosOpenRadius(Rect target, float progress, float width, Interpolator radius) {
         float window = getWindowCornerRadius(mLauncher) / Math.max(1, target.width());
-        return width * Utilities.mapRange(mCosRadiusInterpolator.getInterpolation(progress),
+        return width * Utilities.mapRange(radius.getInterpolation(progress),
                 iconCornerFraction(mLauncher), window);
     }
 
@@ -1123,15 +1128,18 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
             @Override
             public void onAnimationCancel(Animator animation) {
-                // Cut short (e.g. swipe home mid launch): drop the icon-sized radius, shadow and
-                // fade, or the full size window keeps them and is drawn as an oval.
+                // A home gesture can take over while the app still has its icon transform.
                 SurfaceTransaction transaction = new SurfaceTransaction();
                 for (AnimatedSurface surface : appSurfaces) {
                     if (AnimatedSurfaceUtils.isOpening(surface)) {
-                        transaction.forSurface(surface.leash)
-                                .setCornerRadius(0f)
-                                .setShadowRadius(0f)
-                                .setAlpha(1f);
+                        SurfaceProperties builder = transaction.forSurface(surface.leash);
+                        if (rotationChange == 0 && surface.taskInfo != null
+                                && surface.taskInfo.getWindowingMode()
+                                        == WindowConfiguration.WINDOWING_MODE_FULLSCREEN) {
+                            builder.setMatrix(Matrix.IDENTITY_MATRIX)
+                                    .setWindowCrop(new Rect(0, 0, -1, -1));
+                        }
+                        builder.setCornerRadius(0f).setShadowRadius(0f).setAlpha(1f);
                     }
                 }
                 surfaceApplier.scheduleApply(transaction);
@@ -1162,6 +1170,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 : 0f;
         final float finalShadowRadius = appTargetsAreTranslucent ? 0 : mMaxShadowRadius;
 
+        final LauncherMotion motion = mMotion;
+        final Interpolator radius = mCosRadiusInterpolator;
         MultiValueUpdateListener listener = new MultiValueUpdateListener(mOpeningInterpolator) {
             FloatProp mDx = new FloatProp(0, prop.dX);
             FloatProp mDy = new FloatProp(0, prop.dY);
@@ -1225,7 +1235,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                     mDy = new FloatProp(0, prop.dY);
                     mIconScaleToFitScreen = new FloatProp(prop.initialAppIconScale,
                             prop.finalAppIconScale);
-                    float interpolatedPercent = mOpeningInterpolator.getInterpolation(percent);
+                    float interpolatedPercent =
+                            getDefaultInterpolator().getInterpolation(percent);
                     mCropRectHeight.value = Utilities.mapRange(interpolatedPercent,
                             prop.cropHeightStart, prop.cropHeightEnd);
                     mCropRectCenterY.value = Utilities.mapRange(interpolatedPercent,
@@ -1283,7 +1294,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 float windowAlpha = 1f - iconAlpha;
                 float windowRadius = mWindowRadius.value;
                 float iconRadius = mWindowRadius.value * scale;
-                if (mCosLaunch && rotationChange == 0) {
+                if (motion.apps && rotationChange == 0) {
                     // OxygenOS shows the whole app shrunk to the width of a rect that grows
                     // out of the icon, cut off at the bottom, instead of a centre crop. In
                     // landscape it is shrunk to the height and cut off at the side.
@@ -1298,10 +1309,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                                     Math.round(tmpRectF.height() / scale)));
                     windowTransX0 = tmpRectF.left - crop.left * scale;
                     windowTransY0 = tmpRectF.top - crop.top * scale;
-                    iconRadius = cosOpenRadius(windowTargetBounds, percent, tmpRectF.width());
+                    iconRadius = cosOpenRadius(windowTargetBounds, percent, tmpRectF.width(),
+                            radius);
                     windowRadius = iconRadius / scale;
                     windowAlpha = Utilities.boundToRange(
-                            mCosProgress.value / COS_LAUNCH_FADE_END, 0f, 1f);
+                            mCosProgress.value / ((motion.ios ? 2.5f : 1f) * motion.openFade / 100f), 0f, 1f);
                     iconAlpha = windowAlpha < 1f ? 1f : 0f;
                     floatingIconBounds.set(tmpRectF);
                     floatingIconBounds.offset(-dragLayerBounds[0], -dragLayerBounds[1]);
@@ -1645,7 +1657,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         ObjectAnimator backgroundRadiusAnim = ObjectAnimator.ofFloat(
                         mLauncher.getDepthController().stateDepth, MULTI_PROPERTY_VALUE,
                         BACKGROUND_APP.getDepth(mLauncher))
-                .setDuration(mCosLaunch ? COS_LAUNCH_DEPTH_DURATION : APP_LAUNCH_DURATION);
+                .setDuration(mLaunchDuration);
         if (mCosLaunch) {
             backgroundRadiusAnim.setInterpolator(
                     new SpringInterpolator(196, 1, COS_LAUNCH_DEPTH_DURATION));
@@ -1703,7 +1715,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             background.playTogether(backgroundRadiusAnim,
                     mLauncher.getDepthController().animateWallpaperDepth(
                             NORMAL.getDepth(mLauncher), BACKGROUND_APP.getDepth(mLauncher),
-                            COS_LAUNCH_DEPTH_DURATION,
+                            mLaunchDuration,
                             new SpringInterpolator(196, 1, COS_LAUNCH_DEPTH_DURATION)));
             return background;
         }
@@ -1825,6 +1837,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         }
         mRegisteredTaskStackChangeListener.forEach(TaskRestartedDuringLaunchListener::unregister);
         mRegisteredTaskStackChangeListener.clear();
+        mPendingLaunches.clear();
     }
 
     /**
@@ -1852,8 +1865,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         // Also clear strong references to the runners registered with the remote animation
         // definition so we don't have to wait for the system gc
         mWallpaperOpenRunner = null;
-        mAppLaunchRunner = null;
-        mAppLaunchTransition = null;
     }
 
     protected void unregisterRemoteTransitions() {
@@ -1913,7 +1924,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 rotationChange = surface.rotationChange;
             }
         }
-        return rotationChange;
+        return Math.floorMod(rotationChange, 4);
     }
 
     /**
@@ -1968,22 +1979,6 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 UserHandle.of(runningTaskTarget.taskInfo.userId));
     }
 
-    private @NonNull RectF getDefaultWindowTargetRect() {
-        RecentsView recentsView = mLauncher.getOverviewPanel();
-        PagedOrientationHandler orientationHandler = recentsView.getPagedOrientationHandler();
-        DeviceProfile dp = mLauncher.getDeviceProfile();
-        final int halfIconSize = dp.getWorkspaceProfile().getIconSizePx() / 2;
-        float primaryDimension = orientationHandler
-                .getPrimaryValue(dp.getDeviceProperties().getAvailableWidthPx(), dp.getDeviceProperties().getAvailableHeightPx());
-        float secondaryDimension = orientationHandler
-                .getSecondaryValue(dp.getDeviceProperties().getAvailableWidthPx(), dp.getDeviceProperties().getAvailableHeightPx());
-        final float targetX = primaryDimension / 2f;
-        final float targetY = secondaryDimension - dp.getHotseatProfile().getBarSizePx();
-        return new RectF(targetX - halfIconSize, targetY - halfIconSize,
-                targetX + halfIconSize, targetY + halfIconSize);
-    }
-
-
     /**
      * Closing animator that animates the window into its final location on the workspace.
      */
@@ -2025,7 +2020,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                             : mLauncher.getTaskbarInteractor().findMatchingAsyncView(launcherView),
                     true /* hideOriginal */, targetRect, false /* isOpening */);
         } else {
-            targetRect.set(getDefaultWindowTargetRect());
+            targetRect.set(HomeWindowAnimation.defaultTargetRect(mDeviceProfile));
         }
 
         RectFSpringAnim anim = new RectFSpringAnim(floatingWidget != null
@@ -2057,6 +2052,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         } else if (floatingIconView != null) {
             anim.addAnimatorListener(floatingIconView);
             floatingIconView.setOnTargetChangeListener(anim::onTargetPositionChanged);
+            floatingIconView.setFinishOnTouchDown(!anim.isCos());
             floatingIconView.setFastFinishRunnable(anim::end);
             FloatingIconView finalFloatingIconView = floatingIconView;
 
@@ -2185,6 +2181,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             @Override
             public void onAnimationStart(Animator animation) {
                 anim.start(mLauncher, mDeviceProfile, velocityPxPerS);
+            }
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                anim.cancel();
             }
         });
         return anim;
@@ -2335,6 +2336,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             RectF startRect,
             float startWindowCornerRadius,
             boolean fromPredictiveBack) {
+        updateMotion();
         View launcherView = findLauncherView(appTargets);
         if (launcherView != null
                 && launcherView.getTag() instanceof ItemInfo info
@@ -2545,8 +2547,15 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             final RectF resolveRectF = new RectF(windowTargetBounds);
             for (RemoteAnimationTarget t : appTargets) {
                 if (t.mode == MODE_CLOSING) {
-                    new RemoteAnimationCoordinateTransfer(mLauncher)
-                            .transferRectToOwnerSurface(t, windowTargetBounds, resolveRectF);
+                    if (t.windowConfiguration.getWindowingMode()
+                            == WindowConfiguration.WINDOWING_MODE_FULLSCREEN) {
+                        // SpringAnimRunner maps Launcher bounds into the closing task's rotation.
+                        resolveRectF.set(0, 0, mDeviceProfile.getDeviceProperties().getWidthPx(),
+                                mDeviceProfile.getDeviceProperties().getHeightPx());
+                    } else {
+                        new RemoteAnimationCoordinateTransfer(mLauncher)
+                                .transferRectToOwnerSurface(t, windowTargetBounds, resolveRectF);
+                    }
                     break;
                 }
             }
@@ -2583,6 +2592,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 RemoteAnimationTarget[] wallpaperTargets,
                 RemoteAnimationTarget[] nonAppTargets,
                 LauncherAnimationRunner.AnimationResult result) {
+            updateMotion();
             AnimatedSurface[] appSurfaces = AnimatedSurfaceUtils.mapFromTargets(appTargets);
             AnimatedSurface[] wallpaperSurfaces =
                     AnimatedSurfaceUtils.mapFromTargets(wallpaperTargets);

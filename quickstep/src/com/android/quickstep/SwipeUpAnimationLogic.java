@@ -38,7 +38,6 @@ import com.android.launcher3.anim.AnimationSuccessListener;
 import com.android.launcher3.anim.AnimatorPlaybackController;
 import com.android.launcher3.anim.PendingAnimation;
 import com.android.launcher3.logging.FileLog;
-import com.android.launcher3.touch.PagedOrientationHandler;
 import com.android.launcher3.views.ClipIconView;
 import com.android.quickstep.RemoteTargetGluer.RemoteTargetHandle;
 import com.android.quickstep.orientation.RecentsPagedOrientationHandler;
@@ -203,22 +202,7 @@ public abstract class SwipeUpAnimationLogic implements
         }
 
         public @NonNull RectF getWindowTargetRect() {
-            PagedOrientationHandler orientationHandler = getOrientationHandler();
-            DeviceProfile dp = mDp;
-            final int halfIconSize = dp.getWorkspaceProfile().getIconSizePx() / 2;
-            float primaryDimension = orientationHandler.getPrimaryValue(
-                    dp.getDeviceProperties().getAvailableWidthPx(),
-                    dp.getDeviceProperties().getAvailableHeightPx()
-            );
-            float secondaryDimension = orientationHandler.getSecondaryValue(
-                    dp.getDeviceProperties().getAvailableWidthPx(),
-                    dp.getDeviceProperties().getAvailableHeightPx()
-            );
-            final float targetX =  primaryDimension / 2f;
-            final float targetY = secondaryDimension - dp.getHotseatProfile().getBarSizePx();
-            // Fallback to animate to center of screen.
-            return new RectF(targetX - halfIconSize, targetY - halfIconSize,
-                    targetX + halfIconSize, targetY + halfIconSize);
+            return HomeWindowAnimation.defaultTargetRect(mDp);
         }
 
         /** Returns the corner radius of the window at the end of the animation. */

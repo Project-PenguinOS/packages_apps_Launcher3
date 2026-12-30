@@ -38,6 +38,7 @@ import com.android.launcher3.QuickstepTransitionManager;
 import com.android.launcher3.R;
 import com.android.launcher3.Utilities;
 import com.android.launcher3.util.DynamicResource;
+import com.android.launcher3.util.LauncherMotion;
 import com.android.quickstep.SurfaceReleaseCheck;
 import com.android.systemui.plugins.ResourceProvider;
 
@@ -139,6 +140,8 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
     private CosMotion mCosMotion = CosMotion.SWIPE_HOME;
     private CosSpring[] mCosSprings;
     private float mCosRadiusProgress;
+    private float mCosFadeEnd = 0.7f;
+    private float mCosFadeLength = 0.3f;
     private long mCosLastFrameNanos;
     private final Choreographer.FrameCallback mCosFrame = this::onCosFrame;
 
@@ -299,7 +302,7 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
 
     /** Opacity of the window over its icon, which stays opaque underneath. */
     public float getCosWindowAlpha() {
-        return Utilities.boundToRange((0.7f - mCurrentScaleProgress) / 0.3f, 0f, 1f);
+        return Utilities.boundToRange((mCosFadeEnd - mCurrentScaleProgress) / mCosFadeLength, 0f, 1f);
     }
 
     /** The corners round on a spring of their own; see {@link #getCosRadius}. */
@@ -355,13 +358,26 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
         if (mCosSprings == null) {
             // Stretches the motion along with the animator duration scale.
             float scale = Math.max(ValueAnimator.getDurationScale(), 0.01f);
-            CosMotion m = mCosMotion;
+            LauncherMotion motion = LauncherMotion.get(context);
+            scale /= motion.closeSpeed / 100f;
+            mCosFadeEnd = motion.closeFade / 100f;
+            if (motion.ios) {
+                // iOS keeps the window until it is nearly the size of its icon.
+                mCosFadeEnd = Math.min(1f, mCosFadeEnd + 0.25f);
+                mCosFadeLength = 0.15f;
+            }
+            float damping = motion.closeDamping / 100f;
+            float cornerScale = scale / (motion.cornerSpeed / 100f);
+            CosMotion m = motion.ios && mCosMotion != CosMotion.ISLAND
+                    ? CosMotion.IOS : mCosMotion;
             mCosSprings = new CosSpring[]{
-                    new CosSpring(m.moveStiffness, m.damping, scale, 1f),
-                    new CosSpring(m.moveStiffness, m.dampingY, scale, 1f),
+                    new CosSpring(m.moveStiffness, Math.min(1f, m.damping * damping),
+                            scale, 1f),
+                    new CosSpring(m.moveStiffness, Math.min(1f, m.dampingY * damping),
+                            scale, 1f),
                     new CosSpring(m.stiffness, m.damping, scale, 1f),
                     new CosSpring(m.stiffness, m.damping, scale, 0.001f),
-                    new CosSpring(COS_RADIUS_STIFFNESS, 1f, scale, 0.001f)};
+                    new CosSpring(COS_RADIUS_STIFFNESS, 1f, cornerScale, 0.001f)};
             mCosSprings[COS_SIZE].value = cosSize(mStartRect);
             mCosSprings[COS_RATIO].value = cosRatio(mStartRect);
         }
@@ -671,7 +687,8 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
     public enum CosMotion {
         SWIPE_HOME(200f, 200f, 0.82f, 0.80f),
         BACK(250f, 250f, 0.84f, 0.84f),
-        ISLAND(100f, 220f, 1f, 0.7f);
+        ISLAND(100f, 220f, 1f, 0.7f),
+        IOS(650f, 330f, 1f, 1f);
 
         final float stiffness;
         final float moveStiffness;

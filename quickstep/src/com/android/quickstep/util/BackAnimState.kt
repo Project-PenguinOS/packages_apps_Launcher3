@@ -50,7 +50,7 @@ class AnimatorBackState @JvmOverloads constructor(
     }
 
     override fun applyToAnimationResult(result: AnimationResult, c: Context) {
-        result.setAnimation(anim, c)
+        result.setAnimation(anim, c, springAnim)
     }
 
     override fun start(stateManager: StateManager<LauncherState, Launcher>) {

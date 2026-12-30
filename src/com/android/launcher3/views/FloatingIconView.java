@@ -74,8 +74,6 @@ public class FloatingIconView extends FrameLayout implements
 
     // Manages loading the icon on a worker thread
     private static @Nullable IconLoadResult sIconLoadResult;
-    private static long sFetchIconId = 0;
-    private static long sRecycledFetchIconId = sFetchIconId;
 
     public static final float SHAPE_PROGRESS_DURATION = 0.10f;
 
@@ -660,9 +658,8 @@ public class FloatingIconView extends FrameLayout implements
             }
         }
 
-        final long fetchIconId = sFetchIconId++;
         MODEL_EXECUTOR.getHandler().postAtFrontOfQueue(() -> {
-            if (fetchIconId < sRecycledFetchIconId) {
+            if (result.cancelled) {
                 return;
             }
             getIconResult(l, v, info, position, btvIcon, result);
@@ -803,7 +800,9 @@ public class FloatingIconView extends FrameLayout implements
         mOriginalIcon = null;
         mOnTargetChangeRunnable = null;
         mBadge = null;
-        sRecycledFetchIconId = sFetchIconId;
+        if (mIconLoadResult != null) {
+            mIconLoadResult.cancelled = true;
+        }
         mIconLoadResult = null;
         mClipIconView.recycle();
         mBtvDrawable.setBackground(null);
@@ -823,6 +822,7 @@ public class FloatingIconView extends FrameLayout implements
         int iconOffset;
         Runnable onIconLoaded;
         boolean isIconLoaded;
+        volatile boolean cancelled;
 
         IconLoadResult(ItemInfo itemInfo, boolean isThemed, boolean usingCustomShape) {
             this.itemInfo = itemInfo;

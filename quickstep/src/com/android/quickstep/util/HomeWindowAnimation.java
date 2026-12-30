@@ -75,6 +75,16 @@ public final class HomeWindowAnimation implements RectFSpringAnim.OnUpdateListen
         mCallbacks = callbacks;
     }
 
+    /** The fallback destination is in Launcher coordinates, before the home-to-window map. */
+    public static RectF defaultTargetRect(DeviceProfile dp) {
+        Rect insets = dp.getDeviceProperties().getInsets();
+        int halfIcon = dp.getWorkspaceProfile().getIconSizePx() / 2;
+        float x = insets.left + dp.getDeviceProperties().getAvailableWidthPx() / 2f;
+        int height = dp.getDeviceProperties().getAvailableHeightPx();
+        float y = insets.top + Math.max(halfIcon, height - dp.getHotseatProfile().getBarSizePx());
+        return new RectF(x - halfIcon, y - halfIcon, x + halfIcon, y + halfIcon);
+    }
+
     public static RectFSpringAnim createSpring(Context context, DeviceProfile dp, RectF start,
             RectF target, boolean inHotseat, boolean widget) {
         boolean taskbarHotseat = dp.getDeviceProperties().getTaskbarConfiguration()
