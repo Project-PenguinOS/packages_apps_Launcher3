@@ -280,6 +280,9 @@ import java.util.stream.Stream;
  */
 public class Launcher extends StatefulActivity<LauncherState>
         implements InvariantDeviceProfile.OnIDPChangeListener {
+    private static final long CAME_BACK_MS = 1200;
+    private long mFocusedAt;
+
     public static final String TAG = "Launcher";
 
     public static final ContextTracker.ActivityTracker<Launcher> ACTIVITY_TRACKER =
@@ -1007,10 +1010,20 @@ public class Launcher extends StatefulActivity<LauncherState>
                 });
     }
 
+    /**
+     * Whether home only just came back. A second swipe up right after an app closed was meant for
+     * the app, so it must not slide the workspace to its first page.
+     */
+    protected boolean justCameBack() {
+        return SystemClock.uptimeMillis() - mFocusedAt < CAME_BACK_MS;
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (!hasFocus) {
+        if (hasFocus) {
+            mFocusedAt = SystemClock.uptimeMillis();
+        } else {
             AccessibilityManagerCompat.sendTestProtocolEventToTest(
                     this, LAUNCHER_ACTIVITY_LOST_WINDOW_FOCUS_MESSAGE);
         }
@@ -1533,7 +1546,8 @@ public class Launcher extends StatefulActivity<LauncherState>
                             false /* clearScrim */);
                 }
 
-                if (shouldMoveToDefaultScreen && !mWorkspace.isHandlingTouch()) {
+                if (shouldMoveToDefaultScreen && !mWorkspace.isHandlingTouch()
+                        && !justCameBack()) {
                     mWorkspace.post(mWorkspace::moveToDefaultScreen);
                 }
             }
