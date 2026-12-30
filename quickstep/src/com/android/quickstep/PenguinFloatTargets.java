@@ -39,6 +39,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.IBinder;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.text.Layout;
@@ -356,10 +357,13 @@ public final class PenguinFloatTargets {
     private final ArrayList<SpringAnimation> mSprings = new ArrayList<>();
     private final Runnable mRemoveFallback = this::destroy;
     private final float mTop;
+    private final float mCardWidth;
+    private final float mCardGap;
     private final float mCardHeight;
     private float mWidth;
     private float mHeight;
     private int mTarget = NONE;
+    private long mTargetEnteredAt;
     private boolean mShown;
     private boolean mHiding;
     private boolean mStartingExit;
@@ -376,6 +380,8 @@ public final class PenguinFloatTargets {
         mWidth = parent.getWidth() > 0 ? parent.getWidth() : mMetrics.widthPixels;
         mHeight = parent.getHeight() > 0 ? parent.getHeight() : mMetrics.heightPixels;
         mTop = topInset + dp(40);
+        mCardWidth = dp(160);
+        mCardGap = dp(8);
 
         mRoot = new TargetRoot();
         mRoot.setTag(ROOT_TAG);
@@ -401,11 +407,9 @@ public final class PenguinFloatTargets {
     }
 
     private RectF normalBounds(int target) {
-        final float width = dp(160);
-        final float gap = dp(8);
-        final float left = target == SPLIT ? (mWidth - gap) / 2 - width
-                : (mWidth + gap) / 2;
-        return new RectF(left, mTop, left + width, mTop + mCardHeight);
+        final float left = target == SPLIT ? (mWidth - mCardGap) / 2 - mCardWidth
+                : (mWidth + mCardGap) / 2;
+        return new RectF(left, mTop, left + mCardWidth, mTop + mCardHeight);
     }
 
     private RectF selectedBounds(int target) {
@@ -454,22 +458,34 @@ public final class PenguinFloatTargets {
             return NONE;
         }
         int target = NONE;
-        final float halfNeutral = dp(60) / 2;
-        // The row the zones live in; the other apps stay away while the app is held here.
-        mInRow = y < mHeight * (mInRow ? 0.68f : 0.6f);
-        if (y < mHeight * (mTarget == NONE ? 0.6f : 0.68f)) {
-            if (x < mWidth / 2 - halfNeutral
-                    && x < mWidth * (mTarget == SPLIT ? 0.45f : 0.38f)) {
-                target = SPLIT;
-            } else if (x > mWidth / 2 + halfNeutral
-                    && x > mWidth * (mTarget == FLOAT ? 0.55f : 0.62f)) {
-                target = FLOAT;
+        if (mWidth > mHeight) {
+            // Require a hit on the compact card before it expands across the short window.
+            final float padding = dp(mTarget == NONE ? 12 : 24);
+            final float dx = x - mWidth / 2;
+            mInRow = y >= mTop - padding && y <= mTop + mCardHeight + padding
+                    && Math.abs(dx) <= mCardWidth + mCardGap / 2 + padding;
+            if (mInRow && Math.abs(dx) > dp(30)) {
+                target = dx < 0 ? SPLIT : FLOAT;
+            }
+        } else {
+            final float halfNeutral = dp(60) / 2;
+            // The row the zones live in; the other apps stay away while the app is held here.
+            mInRow = y < mHeight * (mInRow ? 0.68f : 0.6f);
+            if (y < mHeight * (mTarget == NONE ? 0.6f : 0.68f)) {
+                if (x < mWidth / 2 - halfNeutral
+                        && x < mWidth * (mTarget == SPLIT ? 0.45f : 0.38f)) {
+                    target = SPLIT;
+                } else if (x > mWidth / 2 + halfNeutral
+                        && x > mWidth * (mTarget == FLOAT ? 0.55f : 0.62f)) {
+                    target = FLOAT;
+                }
             }
         }
         if (target == mTarget) {
             return mTarget;
         }
         mTarget = target;
+        mTargetEnteredAt = SystemClock.uptimeMillis();
         if (target != NONE) {
             mRoot.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         }
@@ -486,6 +502,9 @@ public final class PenguinFloatTargets {
     }
 
     public int getTarget() {
+        if (mWidth > mHeight && SystemClock.uptimeMillis() - mTargetEnteredAt < 150) {
+            return NONE;
+        }
         return mTarget;
     }
 

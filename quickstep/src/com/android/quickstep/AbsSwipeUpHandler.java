@@ -1383,8 +1383,14 @@ public abstract class AbsSwipeUpHandler<
                     || mGestureState.getRunningTask().isHomeTask()) {
                 return;
             }
+            // The touch is not in the launcher's coordinates while the app is rotated away from it.
+            if (!mRemoteTargetHandles[0].getTaskViewSimulator().getOrientationState()
+                    .getOrientationHandler().isLayoutNaturalToLauncher()) {
+                return;
+            }
             final View dragLayer = mContainer.getDragLayer();
-            if (y > dragLayer.getHeight() * 0.62f) {
+            final int height = dragLayer.getHeight();
+            if (height <= 0 || y > height * (dragLayer.getWidth() > height ? 0.45f : 0.62f)) {
                 return;
             }
             final WindowInsets insets = dragLayer.getRootWindowInsets();
