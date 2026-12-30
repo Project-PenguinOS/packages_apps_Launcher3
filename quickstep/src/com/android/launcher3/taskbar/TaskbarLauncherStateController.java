@@ -903,7 +903,7 @@ public class TaskbarLauncherStateController {
 
     private static boolean shouldShowTaskbar(TaskbarActivityContext activityContext,
             boolean isInLauncher, boolean isInOverview) {
-        if (activityContext.showDesktopTaskbarForFreeformDisplay()) {
+        if (activityContext.isTaskbarShowingDesktopTasks()) {
             return true;
         }
 
@@ -1007,7 +1007,7 @@ public class TaskbarLauncherStateController {
      * This refers to the intended state - a transition to this state might be in progress.
      */
     public boolean isTaskbarAlignedWithHotseat() {
-        if (mControllers.taskbarActivityContext.showDesktopTaskbarForFreeformDisplay()) {
+        if (mControllers.taskbarActivityContext.isTaskbarShowingDesktopTasks()) {
             return false;
         }
 
@@ -1059,7 +1059,8 @@ public class TaskbarLauncherStateController {
             stashAnimator.addListener(new AnimatorListenerAdapter() {
                 @Override
                 public void onAnimationEnd(Animator animation) {
-                    if (isInStashedState && committed) {
+                    if (isInStashedState && committed
+                            && !mControllers.taskbarActivityContext.isTaskbarShowingDesktopTasks()) {
                         // Reset hotseat alpha to default
                         mLauncher.setHotseatIconsAlpha(1, ALPHA_CHANNEL_TASKBAR_ALIGNMENT);
                         // onAnimationStart may have handed the icons to the taskbar. Once the
@@ -1148,6 +1149,7 @@ public class TaskbarLauncherStateController {
     private boolean useHotseatDuringHome() {
         return mControllers.taskbarActivityContext.isPrimaryDisplay()
                 && mControllers.taskbarActivityContext.isTransientTaskbar()
+                && !mControllers.taskbarActivityContext.isTaskbarShowingDesktopTasks()
                 && mLauncherState == LauncherState.NORMAL
                 && (isAnimatingToLauncher() || isInLauncher())
                 && !mControllers.taskbarStashController.isHiddenForBubbles();

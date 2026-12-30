@@ -74,6 +74,7 @@ import static com.android.launcher3.testing.shared.TestProtocol.HINT_STATE_ORDIN
 import static com.android.launcher3.testing.shared.TestProtocol.HINT_STATE_TWO_BUTTON_ORDINAL;
 import static com.android.launcher3.testing.shared.TestProtocol.OVERVIEW_STATE_ORDINAL;
 import static com.android.launcher3.testing.shared.TestProtocol.QUICK_SWITCH_STATE_ORDINAL;
+import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR;
 import static com.android.quickstep.split.SplitAnimationTimings.TABLET_HOME_TO_SPLIT;
 import static com.android.quickstep.util.AnimUtils.completeRunnableListCallback;
@@ -378,6 +379,25 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
     @Override
     protected LauncherOverlayManager getDefaultOverlay() {
         return TodayPrefs.isOn(this) ? new TodayOverlay(this) : new OverlayCallbackImpl(this);
+    }
+
+    private final DesktopVisibilityController.DesktopVisibilityListener mDesktopDockListener =
+            new DesktopVisibilityController.DesktopVisibilityListener() {
+                @Override
+                public void onActiveDeskChanged(int displayId, int newActiveDesk,
+                        int oldActiveDesk) {
+                    MAIN_EXECUTOR.execute(QuickstepLauncher.this::updateDockForDesktop);
+                }
+
+                @Override
+                public void onListenerInitializedFromShell() {
+                    MAIN_EXECUTOR.execute(QuickstepLauncher.this::updateDockForDesktop);
+                }
+            };
+
+    private void updateDockForDesktop() {
+        getHotseat().setHiddenByDesktop(DesktopVisibilityController.INSTANCE.get(this)
+                .isInDesktopMode(getDisplayId()));
     }
 
     @Override
@@ -719,6 +739,8 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
 
     @Override
     public void onDestroy() {
+        DesktopVisibilityController.INSTANCE.get(this)
+                .unregisterDesktopVisibilityListener(mDesktopDockListener);
         if (mAppPairReceiver != null) {
             mAppPairReceiver.unregister();
             mAppPairReceiver = null;
@@ -894,6 +916,9 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
         mAppPairReceiver = new PenguinAppPairReceiver(this,
                 mSplitSelectStateController.getAppPairsController());
         mAppPairReceiver.register();
+        DesktopVisibilityController.INSTANCE.get(this)
+                .registerDesktopVisibilityListener(mDesktopDockListener);
+        updateDockForDesktop();
 
         AppDatabase.INSTANCE.get(this).checkpointSync();
         mCosClockPlacer = new CosClockPlacer(this);

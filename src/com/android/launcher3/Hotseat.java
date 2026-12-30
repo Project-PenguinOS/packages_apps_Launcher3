@@ -103,6 +103,8 @@ public class Hotseat extends CellLayout implements Insettable {
     private Workspace<?> mWorkspace;
     private boolean mSendTouchToWorkspace;
     private final MultiValueAlpha mIconsAlphaChannels;
+    private boolean mHiddenByDesktop;
+    private int mRequestedVisibility = VISIBLE;
     private final @Nullable MultiValueAlpha mQsbAlphaChannels;
 
     private @Nullable MultiProperty mQsbTranslationX;
@@ -732,6 +734,19 @@ public class Hotseat extends CellLayout implements Insettable {
         if (mSearchPillGlass != null) mSearchPillGlass.setFlatProgress(progress);
         if (mQsbPillGlass != null) mQsbPillGlass.setFlatProgress(progress);
         if (mHotseatGlass != null) mHotseatGlass.setFlatProgress(progress);
+    }
+
+    /** Hides the whole dock while a desktop covers home, its live blur included. */
+    public void setHiddenByDesktop(boolean hidden) {
+        if (mHiddenByDesktop == hidden) return;
+        mHiddenByDesktop = hidden;
+        setVisibility(mRequestedVisibility);
+    }
+
+    @Override
+    public void setVisibility(int visibility) {
+        mRequestedVisibility = visibility;
+        super.setVisibility(mHiddenByDesktop && visibility == VISIBLE ? INVISIBLE : visibility);
     }
 
     @Override
