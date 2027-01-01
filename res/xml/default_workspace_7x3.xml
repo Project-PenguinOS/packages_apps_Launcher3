@@ -49,7 +49,7 @@
         launcher:x="3"
         launcher:y="0"
         launcher:className="com.google.android.apps.chrome.Main"
-        launcher:packageName="com.android.chrome" />
+        launcher:packageName="com.penguin.browser.next" />
 
     <!-- Resolve camera intent if GoogleCamera is not available e.g. on emulator -->
     <resolve
