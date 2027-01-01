@@ -685,7 +685,7 @@ public class TaskbarLauncherStateController {
         }
 
         boolean isHidden = hasAnyFlag(FLAG_TASKBAR_HIDDEN);
-        float taskbarAlpha = isHidden ? 0 : 1;
+        float taskbarAlpha = isHidden || isDesktopTaskbarHiddenByAllApps() ? 0 : 1;
         if (mTaskbarAlpha.isAnimating() || mTaskbarAlpha.value != taskbarAlpha) {
             Animator taskbarVisibility = mTaskbarAlpha.animateToValue(taskbarAlpha);
 
@@ -999,6 +999,14 @@ public class TaskbarLauncherStateController {
                         taskbarNavButtonTranslateYForInAppDisplay);
             }
         }
+    }
+
+    /** Home's app drawer has its search box where the desktop taskbar is, so the taskbar leaves. */
+    private boolean isDesktopTaskbarHiddenByAllApps() {
+        return mLauncherState == ALL_APPS
+                && isInLauncher()
+                && mControllers.taskbarActivityContext.isInDesktopMode()
+                && !mControllers.taskbarActivityContext.showDesktopTaskbarForFreeformDisplay();
     }
 
     /**

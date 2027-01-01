@@ -176,10 +176,10 @@ class TaskbarInsetsController(val context: TaskbarActivityContext) : LoggableTas
                 validShadeState &&
                     (taskbarStashController.isInApp ||
                         controllers.uiController.isInOverviewUi ||
-                        context.showDesktopTaskbarForFreeformDisplay())
+                        context.isTaskbarShowingDesktopTasks())
             ) {
-                // only add the taskbar touch region if not on home, and when taskbar is not shown
-                // on home
+                // only add the taskbar touch region if not on home, or when the desktop taskbar is
+                // shown on home
                 val bottom = windowLayoutParams.height
                 val top = bottom - taskbarTouchableHeight
                 val right = context.deviceProfile.deviceProperties.widthPx
