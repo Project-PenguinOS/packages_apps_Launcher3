@@ -2258,6 +2258,26 @@ public abstract class AbsSwipeUpHandler<
         events.forEach(logger::log);
     }
 
+    /** Returns the card that was scrolled to before going home, or null for the running app. */
+    @Nullable
+    private TaskView getScrolledToTaskView() {
+        if (mRecentsView == null) {
+            return null;
+        }
+        final int runningIndex = mRecentsView.getRunningTaskIndex();
+        if (runningIndex < 0 || runningIndex == mRecentsView.getCurrentPage()) {
+            return null;
+        }
+        // Right after an app opens, the page may not be set to it yet. Its window is still in the
+        // middle then, and would slide off the screen instead of going home.
+        final float windowScroll =
+                mRemoteTargetHandles[0].getTaskViewSimulator().recentsViewScroll.value;
+        final int pageSize = mRecentsView.getPagedOrientationHandler()
+                .getPrimaryValue(mRecentsView.getWidth(), mRecentsView.getHeight());
+        return Math.abs(windowScroll) < pageSize / 2f
+                ? null : mRecentsView.getCurrentPageTaskView();
+    }
+
     protected abstract HomeAnimationFactory createHomeAnimationFactory(
             List<IBinder> launchCookies,
             long duration,
@@ -2377,9 +2397,7 @@ public abstract class AbsSwipeUpHandler<
                     isTranslucent,
                     appCanEnterPip,
                     runningTaskTarget,
-                    mRecentsView == null
-                            || mRecentsView.getCurrentPage() == mRecentsView.getRunningTaskIndex()
-                            ? null : mRecentsView.getCurrentPageTaskView()));
+                    getScrolledToTaskView()));
             SwipePipToHomeAnimator swipePipToHomeAnimator = !mIsSwipeForSplit && appCanEnterPip
                     ? createWindowAnimationToPip(homeAnimFactory, runningTaskTarget, null, start)
                     : null;
