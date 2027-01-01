@@ -7,8 +7,11 @@ package com.android.launcher3.today
 import android.Manifest
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.ContentUris
@@ -56,7 +59,8 @@ class TodayData(context: Context, private val changed: () -> Unit) : OmniJawsCli
     class Battery(val level: Int, val charging: Boolean, val kind: Int, val name: String)
     class Memory(val uri: Uri, val title: Int, val year: Int, val photo: Bitmap)
     class Song(val title: String, val artist: String, val pkg: String, val cover: Bitmap?, val playing: Boolean)
-    class Quote(val name: String, val price: String, val up: Boolean)
+    class Quote(val symbol: String, val name: String, val market: String = "", val price: String = "–", val percent: Double? = null,
+        val times: FloatArray = FloatArray(0), val prices: FloatArray = FloatArray(0), val before: Float = 0f, val time: Long = 0, val open: Boolean = false)
     class News(val source: String, val title: String, val link: String)
     class AppTime(val pkg: String, val name: String, val icon: Bitmap?, val ms: Long)
     class Screen(val total: Long, val hours: Array<LongArray>, val groups: List<Pair<Int, Long>>, val apps: List<AppTime>)
@@ -67,6 +71,7 @@ class TodayData(context: Context, private val changed: () -> Unit) : OmniJawsCli
     private var controller: MediaController? = null
     private var open = false
     private val lastRun = HashMap<String, Long>()
+    private val watchAsked = HashMap<String, Long>()
 
     var events: List<Event>? = null; private set
     var weather: Weather? = null; private set
@@ -74,6 +79,8 @@ class TodayData(context: Context, private val changed: () -> Unit) : OmniJawsCli
     var memory: Memory? = null; private set
     var song: Song? = null; private set
     var quotes: List<Quote> = emptyList(); private set
+    var quotesFailed = false; private set
+    var stock: String? = null
     var news: News? = null; private set
     var screen: Screen? = null; private set
 
@@ -86,20 +93,46 @@ class TodayData(context: Context, private val changed: () -> Unit) : OmniJawsCli
     }
     private val sessionListener = MediaSessionManager.OnActiveSessionsChangedListener { pick(it) }
 
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = batteriesChanged()
+    }
+    private val tick = object : Runnable {
+        override fun run() {
+            refresh()
+            MAIN_EXECUTOR.handler.postDelayed(this, TICK)
+        }
+    }
+
+    private fun batteriesChanged() {
+        if (!open) return
+        lastRun.remove("battery")
+        refresh()
+    }
+
     fun start() {
         if (open) return
         open = true
+        app.registerReceiver(batteryReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothDevice.ACTION_BATTERY_LEVEL_CHANGED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+        }, Context.RECEIVER_EXPORTED)
         weatherClient.addObserver(app, this)
         runCatching {
             sessions.addOnActiveSessionsChangedListener(sessionListener, null as ComponentName?)
             pick(sessions.getActiveSessions(null))
         }.onFailure { Log.w(TAG, "media", it) }
-        refresh()
+        tick.run()
     }
 
     fun stop() {
         if (!open) return
         open = false
+        MAIN_EXECUTOR.handler.removeCallbacks(tick)
+        app.unregisterReceiver(batteryReceiver)
         weatherClient.removeObserver(app, this)
         runCatching { sessions.removeOnActiveSessionsChangedListener(sessionListener) }
         controller?.unregisterCallback(songCallback)
@@ -116,7 +149,13 @@ class TodayData(context: Context, private val changed: () -> Unit) : OmniJawsCli
         if (wants(Kind.STACK)) run("memory", 3_600_000) { val m = readMemory(); { memory = m } }
         if (wants(Kind.SCREEN)) run("screen", 60_000) { val s = readScreen(); { screen = s } }
         if (wants(Kind.STOCKS)) {
-            run("quotes", 120_000) { val q = readQuotes(); { if (q.isNotEmpty()) quotes = q } }
+            run("quotes", 60_000) {
+                val q = readQuotes(quotes.associateBy { it.symbol });
+                {
+                    quotesFailed = q.all { it.percent == null }
+                    if (quotesFailed) lastRun.remove("quotes") else quotes = q
+                }
+            }
             run("news", 900_000) { val n = readNews(); { if (n != null) news = n } }
         }
     }
@@ -180,18 +219,67 @@ class TodayData(context: Context, private val changed: () -> Unit) : OmniJawsCli
             out += Battery(level, it.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0, PHONE, "")
         }
         if (app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
-            app.getSystemService(BluetoothManager::class.java)?.adapter?.bondedDevices?.forEach { d ->
-                if (d.isConnected && d.batteryLevel >= 0) {
+            val connected = app.getSystemService(BluetoothManager::class.java)?.adapter?.bondedDevices?.filter { it.isConnected }.orEmpty()
+            val watches = connected.filter { it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.WEARABLE }
+            val levels = if (watches.isEmpty()) emptyMap() else readGalaxyWatches()
+            connected.forEach { d ->
+                val name = d.alias ?: d.name.orEmpty()
+                val watch = levels[d.address] ?: if (d in watches && watches.size == 1) levels.values.singleOrNull() else null
+                val left = d.level(BluetoothDevice.METADATA_UNTETHERED_LEFT_BATTERY)
+                val right = d.level(BluetoothDevice.METADATA_UNTETHERED_RIGHT_BATTERY)
+                val case = d.level(BluetoothDevice.METADATA_UNTETHERED_CASE_BATTERY)
+                if (watch != null) out += Battery(watch.first, watch.second, WATCH, name)
+                else if (left != null || right != null || case != null) {
+                    val buds = listOfNotNull(left, right).minOrNull()
+                    val charging = (left == null || d.flag(BluetoothDevice.METADATA_UNTETHERED_LEFT_CHARGING)) &&
+                        (right == null || d.flag(BluetoothDevice.METADATA_UNTETHERED_RIGHT_CHARGING))
+                    if (buds != null) out += Battery(buds, charging, BUDS, name)
+                    if (case != null) out += Battery(case, d.flag(BluetoothDevice.METADATA_UNTETHERED_CASE_CHARGING), CASE, name)
+                } else if (d.batteryLevel >= 0) {
                     val kind = when (d.bluetoothClass?.majorDeviceClass) {
                         BluetoothClass.Device.Major.AUDIO_VIDEO -> HEADPHONES
                         BluetoothClass.Device.Major.WEARABLE -> WATCH
                         else -> OTHER
                     }
-                    out += Battery(d.batteryLevel, false, kind, d.alias ?: d.name.orEmpty())
+                    out += Battery(d.batteryLevel, false, kind, name)
                 }
             }
         }
-        return out.take(4)
+        return out.sortedBy { ORDER.indexOf(it.kind) }.take(4)
+    }
+
+    private fun BluetoothDevice.text(key: Int) = runCatching { getMetadata(key)?.decodeToString() }.getOrNull()
+    private fun BluetoothDevice.level(key: Int) = text(key)?.toIntOrNull()?.takeIf { it in 0..100 }
+    private fun BluetoothDevice.flag(key: Int) = text(key).toBoolean()
+
+    /** Level and charging by Bluetooth address. Galaxy watches only report them through their own app. */
+    private fun readGalaxyWatches(): Map<String, Pair<Int, Boolean>> {
+        if (app.checkSelfPermission(GALAXY_WATCH) != PackageManager.PERMISSION_GRANTED) return emptyMap()
+        val out = HashMap<String, Pair<Int, Boolean>>()
+        app.packageManager.queryIntentContentProviders(Intent(GALAXY_WATCH), 0).forEach { found ->
+            val authority = found.providerInfo.authority.substringBefore(';')
+            val uri = Uri.parse("content://$authority")
+            runCatching {
+                var fresh = false
+                app.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val level = c.getInt(c.getColumnIndexOrThrow("Level"))
+                        val status = c.getInt(c.getColumnIndexOrThrow("Status"))
+                        if (level !in 0..100) continue
+                        out[c.getString(c.getColumnIndexOrThrow("_btAddress")).uppercase()] = level to
+                            (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
+                        fresh = fresh || System.currentTimeMillis() - c.getLong(c.getColumnIndexOrThrow("Time")) < WATCH_AGE
+                    }
+                }
+                val now = SystemClock.elapsedRealtime()
+                if (!fresh && now - (watchAsked[authority] ?: -WATCH_AGE) >= WATCH_AGE) {
+                    watchAsked[authority] = now
+                    app.contentResolver.call(uri, "refresh_info", null, null)
+                    MAIN_EXECUTOR.handler.postDelayed(::batteriesChanged, 3_000)
+                }
+            }.onFailure { Log.w(TAG, authority, it) }
+        }
+        return out
     }
 
     private fun readMemory(): Memory? {
@@ -293,26 +381,42 @@ class TodayData(context: Context, private val changed: () -> Unit) : OmniJawsCli
         }
     }
 
-    private fun readQuotes(): List<Quote> {
-        val format = NumberFormat.getNumberInstance()
-        return TodayPrefs.symbols(app).mapNotNull { symbol ->
-            runCatching {
-                val meta = JSONObject(fetch("https://query1.finance.yahoo.com/v8/finance/chart/${URLEncoder.encode(symbol, "UTF-8")}?range=1d&interval=1d"))
-                    .getJSONObject("chart").getJSONArray("result").getJSONObject(0).getJSONObject("meta")
-                val price = meta.getDouble("regularMarketPrice")
-                val change = if (meta.has("regularMarketChangePercent")) meta.getDouble("regularMarketChangePercent")
-                    else price - meta.optDouble("chartPreviousClose", price)
-                format.minimumFractionDigits = if (price >= 1000) 0 else 2
-                format.maximumFractionDigits = format.minimumFractionDigits
-                Quote(NAMES[symbol] ?: symbol.removePrefix("^").substringBefore('.'), format.format(price), change >= 0)
-            }.onFailure { Log.w(TAG, "quote $symbol", it) }.getOrNull()
+    private fun readQuotes(before: Map<String, Quote>): List<Quote> = TodayPrefs.symbols(app).map { symbol ->
+        runCatching { readQuote(symbol) }.onFailure { Log.w(TAG, "quote $symbol", it) }.getOrNull()
+            ?: before[symbol] ?: Quote(symbol, nameOf(symbol))
+    }
+
+    private fun nameOf(symbol: String) = NAMES[symbol] ?: symbol.removePrefix("^").substringBefore('.')
+
+    private fun readQuote(symbol: String): Quote {
+        val result = JSONObject(fetch("https://query1.finance.yahoo.com/v8/finance/chart/${URLEncoder.encode(symbol, "UTF-8")}?range=1d&interval=5m"))
+            .getJSONObject("chart").getJSONArray("result").getJSONObject(0)
+        val meta = result.getJSONObject("meta")
+        val price = meta.getDouble("regularMarketPrice")
+        val before = meta.optDouble("previousClose", meta.optDouble("chartPreviousClose", price))
+        val hours = meta.optJSONObject("currentTradingPeriod")?.optJSONObject("regular")
+        val start = hours?.optLong("start") ?: 0
+        val end = hours?.optLong("end") ?: 0
+        val stamps = result.optJSONArray("timestamp") ?: JSONArray()
+        val closes = result.optJSONObject("indicators")?.optJSONArray("quote")?.optJSONObject(0)?.optJSONArray("close") ?: JSONArray()
+        val points = (0 until minOf(stamps.length(), closes.length())).filter { !closes.isNull(it) }
+        val first = if (stamps.length() > 0) stamps.getLong(0) else 0
+        val length = maxOf(end - start, if (points.isEmpty()) 1 else stamps.getLong(points.last()) - first, 1)
+        val format = NumberFormat.getNumberInstance().apply {
+            minimumFractionDigits = if (price >= 1000) 0 else 2
+            maximumFractionDigits = minimumFractionDigits
         }
+        return Quote(symbol, nameOf(symbol), meta.optString("fullExchangeName"), format.format(price),
+            if (before > 0) (price - before) / before * 100 else 0.0,
+            FloatArray(points.size) { (stamps.getLong(points[it]) - first).toFloat() / length },
+            FloatArray(points.size) { closes.getDouble(points[it]).toFloat() },
+            before.toFloat(), meta.optLong("regularMarketTime") * 1000, System.currentTimeMillis() / 1000 in start until end)
     }
 
     private fun readNews(): News? {
         val l = Locale.getDefault()
-        val country = l.country.ifEmpty { "US" }
-        val text = fetch("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=${l.toLanguageTag()}&gl=$country&ceid=$country:${l.language}")
+        val country = if (l.language == "en") TodayPrefs.country(app) else l.country.ifEmpty { "US" }
+        val text = fetch("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=${l.language}-$country&gl=$country&ceid=$country:${l.language}")
         val p = Xml.newPullParser()
         p.setInput(text.reader())
         var inItem = false
@@ -328,7 +432,7 @@ class TodayData(context: Context, private val changed: () -> Unit) : OmniJawsCli
                     "source" -> if (inItem) source = p.nextText()
                 }
             } else if (p.eventType == XmlPullParser.END_TAG && p.name == "item") {
-                return News(source, title.removeSuffix(" - $source"), link)
+                return News(source.removeSuffix(".com"), title.removeSuffix(" - $source"), link)
             }
         }
         return null
@@ -414,8 +518,14 @@ class TodayData(context: Context, private val changed: () -> Unit) : OmniJawsCli
         const val HEADPHONES = 1
         const val WATCH = 2
         const val OTHER = 3
+        const val BUDS = 4
+        const val CASE = 5
+        private val ORDER = intArrayOf(PHONE, WATCH, BUDS, CASE, HEADPHONES, OTHER)
+        private const val TICK = 30_000L
+        private const val WATCH_AGE = 300_000L
+        private const val GALAXY_WATCH = "com.samsung.android.companionservice.BATTERY_INFO_PROVIDER"
         private const val OTHER_GROUP = -1
-        private val NAMES = mapOf("^DJI" to "Dow Jones", "^GSPC" to "S&P 500", "^IXIC" to "NASDAQ", "^NSEI" to "NIFTY 50", "^BSESN" to "SENSEX", "^FTSE" to "FTSE 100", "^N225" to "Nikkei")
+        private val NAMES = mapOf("^DJI" to "Dow Jones", "^GSPC" to "S&P 500", "^IXIC" to "NASDAQ", "^NSEI" to "NIFTY 50", "^BSESN" to "SENSEX", "^NSEBANK" to "Bank Nifty", "^FTSE" to "FTSE 100", "^N225" to "Nikkei")
         private val GROUPS = listOf(
             "instagram" to 1, "whatsapp" to 1, "telegram" to 1, "facebook" to 1, "twitter" to 1, "snapchat" to 1, "discord" to 1, "reddit" to 1, "messaging" to 1, "dialer" to 1,
             "anthropic" to 0, "openai" to 0, "linkedin" to 0, "apps.docs" to 0, "android.gm" to 0, "calendar" to 0, "slack" to 0, "bank" to 0,

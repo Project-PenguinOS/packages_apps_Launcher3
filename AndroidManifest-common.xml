@@ -90,6 +90,8 @@
     <!-- QuickSpace Bluetooth -->
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_PRIVILEGED" />
+    <uses-permission android:name="com.samsung.android.companionservice.BATTERY_INFO_PROVIDER" />
 
     <uses-permission android:name="android.permission.ACCESS_CONTEXTUAL_SEARCH"/>
     <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />

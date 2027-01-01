@@ -5,7 +5,9 @@
 package com.android.launcher3.today
 
 import android.content.Context
+import android.telephony.TelephonyManager
 import com.android.launcher3.LauncherPrefs
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,7 +16,8 @@ object TodayPrefs {
     private const val FILE = "today"
     private const val LAYOUT = "layout"
     private const val SYMBOLS = "symbols"
-    private const val DEFAULT_SYMBOLS = "^DJI,^GSPC,AAPL,BA,BRK-B,DIS"
+    private const val DEFAULT_SYMBOLS = "^DJI,^GSPC,^IXIC,AAPL,MSFT,NVDA"
+    private val LOCAL_SYMBOLS = mapOf("IN" to "^NSEI,^BSESN,^NSEBANK,RELIANCE.NS,TCS.NS,HDFCBANK.NS")
 
     data class Item(val kind: String, val widgetId: Int = 0, val span: Span = Span.SMALL)
 
@@ -50,9 +53,14 @@ object TodayPrefs {
     }
 
     fun symbols(context: Context): List<String> =
-        (prefs(context).getString(SYMBOLS, null) ?: DEFAULT_SYMBOLS)
+        (prefs(context).getString(SYMBOLS, null) ?: LOCAL_SYMBOLS[country(context)] ?: DEFAULT_SYMBOLS)
             .split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(6)
 
     fun setSymbols(context: Context, value: String) =
-        prefs(context).edit().putString(SYMBOLS, value.uppercase()).apply()
+        prefs(context).edit().putString(SYMBOLS, value.uppercase().takeIf { it.any(Char::isLetterOrDigit) }).apply()
+
+    /** Where the phone is, or else the country of its language. */
+    fun country(context: Context): String =
+        context.getSystemService(TelephonyManager::class.java)?.networkCountryIso?.uppercase()?.ifEmpty { null }
+            ?: Locale.getDefault().country.ifEmpty { "US" }
 }

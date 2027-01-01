@@ -29,6 +29,7 @@
         <permission name="android.permission.GET_INTENT_SENDER_INTENT"/>
         <permission name="com.android.alarm.permission.SET_ALARM"/>
         <permission name="android.permission.BLUETOOTH_CONNECT"/>
+        <permission name="android.permission.BLUETOOTH_PRIVILEGED"/>
     </privapp-permissions>
 
     <!-- Updated launcher builds need this signature permission granted; it registers the

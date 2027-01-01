@@ -161,9 +161,9 @@ abstract class Card(context: Context, val span: Span, protected val data: TodayD
         paint.style = Paint.Style.FILL
     }
 
-    protected fun device(c: Canvas, kind: Int, cx: Float, cy: Float, charging: Boolean) {
+    protected fun device(c: Canvas, kind: Int, cx: Float, cy: Float, charging: Boolean, r: Float = 29.2f) {
         if (charging) {
-            val top = cy - 32.5f + 3f
+            val top = cy - r - 0.3f
             paint.color = GREEN
             path.reset()
             path.moveTo(cx + 2.2f, top - 8f); path.lineTo(cx - 4.6f, top + 1.4f); path.lineTo(cx - 0.4f, top + 1.4f)
@@ -201,6 +201,27 @@ abstract class Card(context: Context, val span: Span, protected val data: TodayD
                 c.drawRoundRect(box, 2f, 2f, paint)
                 box.set(cx + 5.5f, cy - 1f, cx + 10.5f, cy + 9f)
                 c.drawRoundRect(box, 2f, 2f, paint)
+            }
+            TodayData.BUDS -> {
+                paint.style = Paint.Style.FILL
+                for (side in intArrayOf(-1, 1)) {
+                    c.save()
+                    c.translate(cx + side * 6.2f, cy - 4f)
+                    c.scale(side.toFloat(), 1f)
+                    c.rotate(-14f)
+                    box.set(-4.4f, -5.6f, 4.4f, 4.4f)
+                    c.drawOval(box, paint)
+                    box.set(0.6f, -1f, 4.2f, 13f)
+                    c.drawRoundRect(box, 1.8f, 1.8f, paint)
+                    c.restore()
+                }
+            }
+            TodayData.CASE -> {
+                box.set(cx - 11f, cy - 8.5f, cx + 11f, cy + 8.5f)
+                c.drawRoundRect(box, 6.5f, 6.5f, paint)
+                c.drawLine(cx - 11f, cy - 2f, cx + 11f, cy - 2f, paint)
+                paint.style = Paint.Style.FILL
+                c.drawCircle(cx, cy + 2.6f, 1.3f, paint)
             }
             else -> {
                 paint.style = Paint.Style.FILL
@@ -311,6 +332,16 @@ class BatteryCard(context: Context, data: TodayData, private val go: (Page) -> U
     override fun back(c: Canvas) = plate(c, 0x66060614, 0x66081030)
 
     override fun content(c: Canvas) {
+        if (data.batteries.size > 1) {
+            data.batteries.forEachIndexed { i, b ->
+                val cx = 46f + 72f * (i % 2)
+                val cy = 39f + 72f * (i / 2)
+                ring(c, cx, cy, 23.5f, 5.4f, b.level)
+                device(c, b.kind, cx, cy, b.charging, 23.5f)
+                c.label("${b.level}%", cx, cy + 41f, 12.5f, 500, max = 60f, align = Paint.Align.CENTER)
+            }
+            return
+        }
         val b = data.batteries.firstOrNull() ?: return
         ring(c, 44f, 44f, 29.2f, 6.6f, b.level)
         device(c, b.kind, 44f, 44f, b.charging)
@@ -450,43 +481,86 @@ class TipsCard(context: Context, data: TodayData, private val go: (Page) -> Unit
 }
 
 class StocksCard(context: Context, data: TodayData, private val go: (Page) -> Unit) : Card(context, Span.MEDIUM, data) {
+    private val dash = DashPathEffect(floatArrayOf(1.5f, 2f), 0f)
+
     override fun back(c: Canvas) = plate(c, 0xFF2A2A2B.toInt(), 0xFF0B0B0B.toInt())
 
     override fun content(c: Canvas) {
+        c.label(context.getString(R.string.today_stocks), 18f, 27f, 15f, 600, max = 150f)
         val all = data.quotes
-        if (all.isEmpty() && data.news == null) {
-            c.label(context.getString(R.string.today_stocks), 18f, 29f, 15f, 600)
-            c.label(context.getString(R.string.today_stocks_none), 18f, 52f, 14f, 400, GREY)
-            return
+        if (all.isEmpty()) {
+            if (data.quotesFailed) c.label(context.getString(R.string.today_stocks_none), 18f, 50f, 14f, 400, GREY)
+        } else {
+            val latest = all.maxOf { it.time }
+            if (latest > 0) {
+                val open = all.any { it.open }
+                val today = DateFormat.format("yyyyMMdd", latest) == DateFormat.format("yyyyMMdd", System.currentTimeMillis())
+                val at = if (today) DateFormat.getTimeFormat(context).format(Date(latest))
+                    else DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEdMMM"), latest).toString()
+                c.label(if (open) at else context.getString(R.string.today_stocks_closed, at), 331f, 26.5f, 11.5f, 500, GREY, max = 170f, align = Paint.Align.RIGHT)
+            }
         }
-        all.forEachIndexed { i, q ->
-            val x = if (i < 3) 18f else 187f
-            val y = 26.5f + (i % 3) * 15.8f
-            paint.color = if (q.up) 0xFF43C759.toInt() else 0xFFF0483C.toInt()
-            path.reset()
-            if (q.up) { path.moveTo(x, y - 0.6f); path.lineTo(x + 8.6f, y - 0.6f); path.lineTo(x + 4.3f, y - 8.6f) }
-            else { path.moveTo(x, y - 8.6f); path.lineTo(x + 8.6f, y - 8.6f); path.lineTo(x + 4.3f, y - 0.6f) }
-            path.close()
-            c.drawPath(path, paint)
-            val right = if (i < 3) 162f else 331f
-            val wide = c.label(q.price, right, y, 12.6f, 600, max = 70f, align = Paint.Align.RIGHT)
-            c.label(q.name, x + 11.5f, y, 12.6f, 600, max = right - wide - x - 16f)
-        }
+        all.forEachIndexed { i, q -> row(c, q, if (i < ROWS) 18f else 183f, 37f + i % ROWS * 31.5f) }
         data.news?.let {
-            c.label(it.source, 18f, 90.5f, 12.2f, 600, 0xFF98989D.toInt())
-            val p = face(14f, 600, WHITE)
-            p.textScaleX = 0.95f
-            c.lines(it.title, 18f, 92.5f, 313f, 3, p, 15.8f)
+            paint.color = 0x1FFFFFFF
+            c.drawRect(18f, 133f, 331f, 133.6f, paint)
+            val wide = c.label(it.source, 18f, 150.5f, 12f, 600, GREY, max = 100f)
+            c.label(it.title, 18f + wide + 7f, 150.5f, 12f, 600, max = 306f - wide)
         }
+    }
+
+    private fun row(c: Canvas, q: TodayData.Quote, x: Float, y: Float) {
+        val percent = q.percent
+        val rounded = percent?.let { Math.round(it * 100) }
+        val color = if (rounded == null || rounded == 0L) GREY else if (rounded > 0) 0xFF43C759.toInt() else 0xFFFF5147.toInt()
+        c.label(q.name, x, y + 12f, 12.2f, 600, max = 66f)
+        c.label(q.market, x, y + 24.5f, 10.2f, 400, GREY, max = 66f)
+        c.label(q.price, x + 148f, y + 12f, 12.2f, 600, max = 48f, align = Paint.Align.RIGHT)
+        if (percent != null) c.label(String.format(Locale.getDefault(), "%+.2f%%", if (rounded == 0L) 0.0 else percent), x + 148f, y + 24.5f, 10.8f, 600, color, max = 48f, align = Paint.Align.RIGHT)
+        if (q.prices.size > 1) line(c, q, x + 70f, y + 4f, 27f, 19f, color)
+    }
+
+    private fun line(c: Canvas, q: TodayData.Quote, left: Float, top: Float, wide: Float, tall: Float, color: Int) {
+        val low = minOf(q.prices.min(), q.before)
+        val range = (maxOf(q.prices.max(), q.before) - low).coerceAtLeast(q.before * 0.0005f)
+        fun y(v: Float) = top + tall - (v - low) / range * tall
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 0.7f
+        paint.color = 0x66FFFFFF
+        paint.pathEffect = dash
+        c.drawLine(left, y(q.before), left + wide, y(q.before), paint)
+        paint.pathEffect = null
+        path.reset()
+        q.prices.forEachIndexed { i, v ->
+            val x = left + q.times[i] * wide
+            if (i == 0) path.moveTo(x, y(v)) else path.lineTo(x, y(v))
+        }
+        paint.strokeWidth = 1.3f
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = color
+        c.drawPath(path, paint)
+        paint.strokeCap = Paint.Cap.BUTT
+        paint.style = Paint.Style.FILL
     }
 
     override fun tappedAt(x: Float, y: Float): Boolean {
         if (data.quotes.isEmpty() && data.news == null) return false
-        go(if (y > 78f && data.news != null) Page.NEWS else Page.STOCKS)
+        if (y > 133f && data.news != null) go(Page.NEWS)
+        else if (y < 35f) go(Page.STOCKS)
+        else {
+            val quote = data.quotes.getOrNull(((y - 37f) / 31.5f).toInt().coerceIn(0, ROWS - 1) + if (x < 175f) 0 else ROWS) ?: return false
+            data.stock = quote.symbol
+            go(Page.STOCK)
+        }
         return true
     }
 
-    override fun tapped() = data.refresh(true)
+    override fun tapped() = if (data.quotes.isEmpty()) data.refresh(true) else go(Page.STOCKS)
+
+    companion object {
+        private const val ROWS = 3
+    }
 }
 
 class ScreenCard(context: Context, data: TodayData, private val go: (Page) -> Unit) : Card(context, Span.LARGE, data) {
@@ -577,4 +651,4 @@ class ScreenCard(context: Context, data: TodayData, private val go: (Page) -> Un
     }
 }
 
-enum class Page { CALENDAR, WEATHER, BATTERY, BATTERIES, PHOTO, MUSIC, EDIT, HOME_SETTINGS, SYMBOLS, NEWS, STOCKS, SCREEN_TIME }
+enum class Page { CALENDAR, WEATHER, BATTERY, BATTERIES, PHOTO, MUSIC, EDIT, HOME_SETTINGS, SYMBOLS, NEWS, STOCKS, STOCK, SCREEN_TIME }

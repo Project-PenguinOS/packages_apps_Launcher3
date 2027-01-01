@@ -154,9 +154,9 @@ class TodayOverlay(private val launcher: Launcher) : LauncherOverlayManager, Lau
     }
 
     override fun onActivityStarted(activity: Activity) { page.listen(true) }
-    override fun onActivityResumed(activity: Activity) { if (progress > 0f) page.data.refresh(true) }
+    override fun onActivityResumed(activity: Activity) { if (progress > 0f) { page.data.start(); page.data.refresh(true) } }
     override fun onActivityPaused(activity: Activity) {}
-    override fun onActivityStopped(activity: Activity) { page.listen(false) }
+    override fun onActivityStopped(activity: Activity) { page.listen(false); page.data.stop() }
     override fun onActivityCreated(activity: Activity, state: Bundle?) {}
     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
     override fun onActivityDestroyed(activity: Activity) {}

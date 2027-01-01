@@ -401,6 +401,7 @@
     <string name="today_tip_stocks">How to\nfollow your own stocks</string>
     <string name="today_tip_glass">How to\nchange your home screen</string>
     <string name="today_stocks_none">Tap to try again</string>
+    <string name="today_stocks_closed">Closed · <xliff:g id="time">%1$s</xliff:g></string>
     <string name="today_stocks_edit">Up to six symbols from Yahoo Finance, with commas between them. Example: ^NSEI, RELIANCE.NS, AAPL</string>
     <string name="today_hours_minutes"><xliff:g id="hours">%1$d</xliff:g>h <xliff:g id="minutes">%2$d</xliff:g>m</string>
     <string name="today_minutes"><xliff:g id="minutes">%1$d</xliff:g>m</string>

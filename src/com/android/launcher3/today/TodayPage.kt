@@ -461,6 +461,7 @@ class TodayPage(private val launcher: Launcher, private val overlay: TodayOverla
 
     private fun go(to: Page) {
         when (to) {
+            Page.STOCK -> data.stock?.let { web("https://finance.yahoo.com/quote/${Uri.encode(it)}") }
             Page.CALENDAR -> open(Intent(Intent.ACTION_VIEW, CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath("${System.currentTimeMillis()}").build()),
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR))
             Page.WEATHER -> open(if (data.weather == null) OmniJawsClient.get().settingsIntent else OmniJawsClient.get().getWeatherActivityIntent(launcher), OmniJawsClient.get().settingsIntent)
