@@ -37,6 +37,7 @@ import android.util.FloatProperty;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.FrameLayout.LayoutParams;
 import android.widget.TextView;
 
@@ -175,7 +176,11 @@ public class MemInfoView extends TextView implements Insettable {
         if (mDp == null || lp == null) {
             return;
         }
-        int bottomMargin = mDp.getOverviewActionsClaimedSpaceBelow();
+        // With a taskbar the profile leaves out the nav handle, so ask the window for it.
+        WindowInsets insets = getRootWindowInsets();
+        int navBar = insets == null
+                ? 0 : insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+        int bottomMargin = Math.max(mDp.getOverviewActionsClaimedSpaceBelow(), navBar);
 
         lp.setMargins(lp.leftMargin, lp.topMargin, lp.rightMargin, bottomMargin);
         lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
