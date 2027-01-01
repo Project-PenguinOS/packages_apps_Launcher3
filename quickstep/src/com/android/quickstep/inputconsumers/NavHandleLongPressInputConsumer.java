@@ -78,6 +78,8 @@ public class NavHandleLongPressInputConsumer extends DelegateInputConsumer {
     private StatsLogManager mStatsLogManager;
     private final TopTaskTracker mTopTaskTracker;
     private final GestureState mGestureState;
+    private final Context mContext;
+    private final boolean mOpensCameraRing;
 
     private MotionEvent mCurrentDownEvent;  // Down event that started the current gesture.
     private MotionEvent mCurrentMotionEvent;  // Most recent motion event.
@@ -91,11 +93,15 @@ public class NavHandleLongPressInputConsumer extends DelegateInputConsumer {
             NavHandle navHandle,
             GestureState gestureState) {
         super(gestureState.getDisplayId(), delegate, inputMonitor);
+        mContext = context;
+        mOpensCameraRing = CameraRingPill.isEnabled(context);
         mScreenWidth = DisplayController.INSTANCE.get(context).getInfo().currentSize.x;
         mDeepPressEnabled = DeviceConfigWrapper.get().getEnableLpnhDeepPress();
         ContextualSearchStateManager contextualSearchStateManager =
                 ContextualSearchStateManager.INSTANCE.get(context);
-        if (contextualSearchStateManager.getLPNHDurationMillis().isPresent()) {
+        if (mOpensCameraRing) {
+            mLongPressTimeout = CameraRingPill.HOLD_MILLIS;
+        } else if (contextualSearchStateManager.getLPNHDurationMillis().isPresent()) {
             mLongPressTimeout =
                     contextualSearchStateManager.getLPNHDurationMillis().get().intValue();
         } else {
@@ -183,7 +189,7 @@ public class NavHandleLongPressInputConsumer extends DelegateInputConsumer {
                 mGestureState.setIsInExtendedSlopRegion(false);
                 mDeepPressLogged = false;
                 if (isInNavBarHorizontalArea(ev.getRawX())) {
-                    if (mNavHandle != null) {
+                    if (mNavHandle != null && !mOpensCameraRing) {
                         mNavHandleLongPressHandler.onTouchStarted(mNavHandle);
                     }
                     MAIN_EXECUTOR.getHandler().postDelayed(mTriggerLongPress, mLongPressTimeout);
@@ -263,8 +269,9 @@ public class NavHandleLongPressInputConsumer extends DelegateInputConsumer {
                 mNavHandle.isNavHandleStashedTaskbar() ? LAUNCHER_LONG_PRESS_STASHED_TASKBAR
                         : LAUNCHER_LONG_PRESS_NAVBAR);
 
-        Runnable longPressRunnable = mNavHandleLongPressHandler.getLongPressRunnable(mNavHandle,
-                getDisplayId());
+        Runnable longPressRunnable = mOpensCameraRing
+                ? () -> CameraRingPill.showCard(mContext)
+                : mNavHandleLongPressHandler.getLongPressRunnable(mNavHandle, getDisplayId());
         if (longPressRunnable == null) {
             return;
         }
@@ -296,7 +303,7 @@ public class NavHandleLongPressInputConsumer extends DelegateInputConsumer {
         }
         mGestureState.setIsInExtendedSlopRegion(false);
         MAIN_EXECUTOR.getHandler().removeCallbacks(mTriggerLongPress);
-        if (mNavHandle != null) {
+        if (mNavHandle != null && !mOpensCameraRing) {
             mNavHandleLongPressHandler.onTouchFinished(mNavHandle, reason);
         }
     }
